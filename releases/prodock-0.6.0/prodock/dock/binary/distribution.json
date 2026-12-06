@@ -1,0 +1,26 @@
+{
+  "bundled_executables": [],
+  "core_license": "MIT",
+  "excluded_inherited_executables": [
+    "smina",
+    "qvina",
+    "qvina-w"
+  ],
+  "external_engine_names": [
+    "smina",
+    "qvina",
+    "qvina-w",
+    "gnina",
+    "unidock",
+    "vina-gpu"
+  ],
+  "external_program_licenses": "Separate licenses apply to independently installed engines and dependencies",
+  "historical_manifest": {
+    "path": "manifest.json",
+    "sha256": "88c267b1ec21ff462b89b93cd82495eb9356f215f941045b993138d55665deb5"
+  },
+  "historical_scope": "Retained audit evidence and recovered notices for inherited development binaries; those binary bytes are excluded from wheel and source distribution",
+  "resolution": "Explicit engine executable path, then PATH; no automatic download",
+  "schema": "prodock.external-engine-distribution.v1",
+  "version": "0.5.1"
+}

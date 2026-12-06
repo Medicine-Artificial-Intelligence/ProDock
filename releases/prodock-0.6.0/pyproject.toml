@@ -1,0 +1,116 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "prodock"
+version = "0.6.0"
+description = "ProDock — automation utilities for molecular docking workflows."
+readme = { file = "README.md", content-type = "text/markdown" }
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+
+authors = [
+  { name = "Hoang-Son Lai Le" },
+  { name = "Thanh-An Pham" },
+  { name = "Tieu Long Phan" }
+]
+
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "Topic :: Scientific/Engineering :: Bio-Informatics",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: POSIX :: Linux"
+]
+
+keywords = ["docking", "molecular-docking", "bioinformatics", "rdkit", "vina"]
+
+dependencies = [
+  "rdkit>=2025.3.5",
+  "prolif>=2.0.3",
+  "openbabel-wheel==3.1.1.21",
+  "meeko>=0.6.1",
+  "pdbfixer>=1.12.0",
+  "openmm>=8.2",
+  "py3Dmol>=2.5.2",
+  "pandas",
+  "tqdm",
+  "matplotlib",
+  "pymol_open_source==3.2.0a0",
+  "vina>=1.2.5",
+  "ipywidgets>=8.1.7"
+]
+
+[project.optional-dependencies]
+protonation = ["dimorphite-dl==2.1.0"]
+quality = ["posebusters>=0.3"]
+docs = [
+  "sphinx>=7.4,<10",
+  "pydata-sphinx-theme>=0.15",
+  "sphinxcontrib-bibtex>=2.6"
+]
+reranking = [
+  "numpy",
+  "scipy",
+  "scikit-learn",
+  "seaborn",
+  "optuna>=4",
+  "joblib"
+]
+test = [
+  "pytest>=8",
+  "flake8>=7",
+  "black>=24"
+]
+
+[project.scripts]
+prodock = "prodock.cli:main"
+prodock-rescore = "prodock.postprocess.gnina_rescore:main"
+prodock-rescore-many = "prodock.postprocess.rescoring.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/Medicine-Artificial-Intelligence/ProDock"
+Source = "https://github.com/Medicine-Artificial-Intelligence/ProDock"
+Issues = "https://github.com/Medicine-Artificial-Intelligence/ProDock/issues"
+Documentation = "https://prodock.readthedocs.io/en/latest/"
+
+[tool.hatch.build.targets.wheel]
+exclude = [
+  "prodock/dock/binary/smina",
+  "prodock/dock/binary/qvina",
+  "prodock/dock/binary/qvina-w"
+]
+packages = ["prodock"]
+include = [
+  "README.md",
+  "CHANGELOG.md",
+  "LICENSE"
+]
+
+[tool.hatch.build.targets.sdist]
+artifacts = ["/Data/testcase/post/*/results/logs/*/*.log"]
+exclude = [
+  "prodock/dock/binary/smina",
+  "prodock/dock/binary/qvina",
+  "prodock/dock/binary/qvina-w"
+]
+include = [
+  "hatch_build.py",
+  "Test",
+  "Data/testcase",
+  "doc/guides",
+  "Project/Optimization_script/optuna_combine_all_structure.py",
+  "Project/Optimization_script/run_all_proteins_optimization.py",
+  "prodock",
+  "README.md",
+  "CHANGELOG.md",
+  "LICENSE"
+]
+
+[tool.hatch.build.hooks.custom]
+path = "hatch_build.py"
