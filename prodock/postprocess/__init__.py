@@ -14,6 +14,12 @@ from typing import Any
 
 # public names we want to provide lazily
 __all__ = [
+    "RescoringPipeline",
+    "RescoringResult",
+    "available_methods",
+    "rank_consensus",
+    "GninaRescorer",
+    "RescoringError",
     # extract/crawl helpers
     "crawl_scores",
     "parse_log_text",
@@ -40,6 +46,12 @@ __all__ = [
 # ---------------------------
 # Map attribute -> (module_name, attr_name)
 _lazy_map = {
+    "RescoringPipeline": ("prodock.postprocess.rescoring", "RescoringPipeline"),
+    "RescoringResult": ("prodock.postprocess.rescoring", "RescoringResult"),
+    "available_methods": ("prodock.postprocess.rescoring", "available_methods"),
+    "rank_consensus": ("prodock.postprocess.rescoring", "rank_consensus"),
+    "GninaRescorer": ("prodock.postprocess.gnina_rescore", "GninaRescorer"),
+    "RescoringError": ("prodock.postprocess.gnina_rescore", "RescoringError"),
     # extract / crawl
     "Extractor": ("prodock.postprocess.extract", "Extractor"),
     "extract_scores": ("prodock.postprocess.extract", "extract_scores"),

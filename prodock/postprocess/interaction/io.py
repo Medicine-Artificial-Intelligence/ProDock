@@ -43,7 +43,7 @@ from typing import Any, Iterable, Iterator, List, Mapping, Sequence, Tuple
 import logging
 import warnings
 
-from .exceptions import InvalidLigandInputError, MissingDependencyError
+from .exceptions import InvalidLigandInputError, MissingDependencyError, InvalidReceptorInputError
 
 PathLike = str | Path
 NamedMol = Tuple[str, Any]
@@ -273,7 +273,19 @@ def load_receptor_molecule(
                     stacklevel=2,
                 )
 
-        return plf.Molecule.from_mda(atom_group, use_segid=use_segid)
+        try:
+            return plf.Molecule.from_mda(atom_group, use_segid=use_segid)
+        except (ValueError, RuntimeError) as error:
+            hydrogen_count = sum(getattr(a, "element", "").upper() == "H" for a in atom_group)
+            raise InvalidReceptorInputError(
+                f"Receptor conversion failed for {path} ({len(atom_group)} atoms, "
+                f"{hydrogen_count} explicit hydrogens): {error}. "
+                "MDAnalysis bond-order/charge inference requires complete explicit "
+                "hydrogens and valid connectivity; polar-only docking PDB/PDBQT "
+                "companions may violate this requirement. Supply a validated "
+                "profiling receptor or explicitly prepare one with "
+                "prepare_profiling_receptor; no automatic chemistry repair was applied."
+            ) from error
 
 
 def iter_named_rdkit_molecules(
@@ -326,49 +338,6 @@ def iter_named_rdkit_molecules(
                 f"No valid ligand molecule was found in {path}"
             )
         return
-
-    if _is_rdkit_mol(ligands):
-        name = _extract_mol_name(ligands, 0)
-        yield name, _set_default_mol_props(ligands, name)
-        return
-
-    if isinstance(ligands, Mapping):
-        for index, (name, mol) in enumerate(ligands.items()):
-            if not _is_rdkit_mol(mol):
-                raise InvalidLigandInputError(
-                    "Encountered an unsupported ligand entry inside the ligand mapping."
-                )
-            clean_name = str(name).strip() or f"mol_{index:04d}"
-            yield clean_name, _set_default_mol_props(mol, clean_name)
-        return
-
-    try:
-        iterator = iter(ligands)
-    except TypeError as exc:
-        raise InvalidLigandInputError(
-            "Ligands must be an SDF path, an RDKit Mol, a mapping of name -> RDKit Mol, "
-            "an iterable of RDKit Mol, or an iterable of (name, mol) pairs."
-        ) from exc
-
-    for index, item in enumerate(iterator):
-        if _is_rdkit_mol(item):
-            name = _extract_mol_name(item, index)
-            yield name, _set_default_mol_props(item, name)
-            continue
-        if (
-            isinstance(item, tuple)
-            and len(item) == 2
-            and isinstance(item[0], str)
-            and _is_rdkit_mol(item[1])
-        ):
-            name = item[0].strip() or f"mol_{index:04d}"
-            mol = _set_default_mol_props(item[1], name)
-            yield name, mol
-            continue
-        raise InvalidLigandInputError(
-            "Encountered an unsupported ligand entry. Expected an RDKit Mol or a "
-            "(name, mol) tuple."
-        )
 
     if _is_rdkit_mol(ligands):
         name = _extract_mol_name(ligands, 0)

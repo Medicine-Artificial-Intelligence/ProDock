@@ -3,10 +3,7 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 
-# Local agent/editor metadata
-.agents/
-.claude/
-.codex/
+# Local desktop metadata
 .DS_Store
 
 # Runtime and generated output

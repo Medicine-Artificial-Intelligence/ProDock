@@ -17,12 +17,19 @@ from .smina import SminaEngine
 from .gnina import GninaEngine
 from .qvina import QVinaEngine
 from .qvina_w import QVinaWEngine
+from .unidock import UniDockEngine
+from .vina_gpu import VinaGPUEngine
 
 register_many(
     [
         ("vina", lambda: VinaEngine()),
         ("smina", lambda: SminaEngine()),
         ("gnina", lambda: GninaEngine()),
+        ("gnina-1.3.3", lambda: GninaEngine(preset="default")),
+        ("gnina-1.3.3-fast", lambda: GninaEngine(preset="fast")),
+        ("gnina-1.3.3-default1.0", lambda: GninaEngine(preset="default1.0")),
+        ("unidock", lambda: UniDockEngine()),
+        ("vina-gpu", lambda: VinaGPUEngine()),
         ("qvina", lambda: QVinaEngine()),
         ("qvina-w", lambda: QVinaWEngine()),
     ]
@@ -42,6 +49,8 @@ __all__ = [
     "VinaEngine",
     "SminaEngine",
     "GninaEngine",
+    "UniDockEngine",
+    "VinaGPUEngine",
     "QVinaEngine",
     "QVinaWEngine",
     "Box",

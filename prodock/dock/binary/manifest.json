@@ -1,0 +1,170 @@
+{
+  "schema": "prodock-bundled-executable-provenance-v1",
+  "audit_date": "2026-11-24",
+  "release_provenance_complete": false,
+  "license_compliance_claim": false,
+  "scope": "The three existing bundled executables; does not relicense them or certify all linked components.",
+  "identification_limit": "Matching Git objects establishes upstream file identity, not build reproducibility or complete corresponding source.",
+  "executables": [
+    {
+      "path": "qvina",
+      "size_bytes": 4277120,
+      "sha256": "bc1f908869181d17b48c9a9b4c2a28cce5264ccf3053e15bce32bb5baf83b43d",
+      "git_blob_sha1": "3b8cb6d34e75efade7f0d0ab11111e450b4586ee",
+      "format": "ELF 64-bit Linux x86-64, statically linked",
+      "embedded_version_string": "QuickVina 2.1 (24 Dec, 2017)",
+      "elf_build_id": "2df3f7c728efdcb2985dff5db6a2286f3265a8fd",
+      "provenance_status": "exact_upstream_binary_match_build_unverified",
+      "inherited_from": {
+        "repository": "https://github.com/Medicine-Artificial-Intelligence/ProDock",
+        "revision": "6054bf9bda9b035c702a5bc8df1b8a15492a3ec5",
+        "path": "prodock/dock/binary/qvina",
+        "binary_history_commit": "d28db7301c77d72db145741389cfb75d1001477e"
+      },
+      "exact_build_source_revision": null,
+      "complete_corresponding_source_available": false,
+      "complete_static_dependency_inventory_available": false,
+      "build_recipe_verified": false,
+      "binary_changed_by_audit": false,
+      "upstream_binary": {
+        "repository": "https://github.com/QVina/qvina",
+        "revision": "f4bb3b1073a0d50bb2f1fdd14d38594f937602ee",
+        "path": "bin/qvina2.1",
+        "identity_method": "matching Git blob SHA-1 and byte size"
+      },
+      "project_license": "Apache-2.0",
+      "license_paths": [
+        "licenses/LICENSE.APACHE"
+      ],
+      "unresolved": [
+        "Exact source-to-binary build mapping",
+        "Compiler/linker command and dependency versions",
+        "Complete linked-library license and notice inventory"
+      ],
+      "source_build_candidate": {
+        "repository": "https://github.com/QVina/qvina",
+        "revision": "0d064d4760f231ca8acec22e3cea63daa25879de",
+        "tag": "QVina_2.1",
+        "evidence": "Tagged source has the same embedded program version. Original build correspondence is not proven.",
+        "built_or_qualified_by_this_audit": false
+      }
+    },
+    {
+      "path": "qvina-w",
+      "size_bytes": 4279488,
+      "sha256": "bc0ad6d2b91e61d4bb878ef13fe524e55642bf264d48da75605dd31ff56f6cd4",
+      "git_blob_sha1": "908d441986cc05050852451f8d52a3142ee6ef4a",
+      "format": "ELF 64-bit Linux x86-64, statically linked",
+      "embedded_version_string": "QuickVina-W 1.1 (24 Dec, 2017)",
+      "elf_build_id": "c0576cb378fbd22a6466e769adb52a416e1b917f",
+      "provenance_status": "exact_upstream_binary_match_build_unverified",
+      "inherited_from": {
+        "repository": "https://github.com/Medicine-Artificial-Intelligence/ProDock",
+        "revision": "6054bf9bda9b035c702a5bc8df1b8a15492a3ec5",
+        "path": "prodock/dock/binary/qvina-w",
+        "binary_history_commit": "d28db7301c77d72db145741389cfb75d1001477e"
+      },
+      "exact_build_source_revision": null,
+      "complete_corresponding_source_available": false,
+      "complete_static_dependency_inventory_available": false,
+      "build_recipe_verified": false,
+      "binary_changed_by_audit": false,
+      "upstream_binary": {
+        "repository": "https://github.com/QVina/qvina",
+        "revision": "f4bb3b1073a0d50bb2f1fdd14d38594f937602ee",
+        "path": "bin/qvina-w",
+        "identity_method": "matching Git blob SHA-1 and byte size"
+      },
+      "project_license": "Apache-2.0",
+      "license_paths": [
+        "licenses/LICENSE.APACHE"
+      ],
+      "unresolved": [
+        "Exact source-to-binary build mapping",
+        "Compiler/linker command and dependency versions",
+        "Complete linked-library license and notice inventory"
+      ],
+      "source_build_candidate": {
+        "repository": "https://github.com/QVina/qvina",
+        "revision": "b39072dd1b0b340e4eb27e7dd13b3014cbc89cb0",
+        "tag": "Qvina-W",
+        "evidence": "Tagged source has the same embedded program version. Original build correspondence is not proven.",
+        "built_or_qualified_by_this_audit": false
+      }
+    },
+    {
+      "path": "smina",
+      "size_bytes": 9853920,
+      "sha256": "ffe5e1e78c947f76b0df8805e2c54383d0bbaf2e827a633b643a708cf682a958",
+      "git_blob_sha1": "be85c84aa72ab0c2b9e7a431c780b0cb2fdf9498",
+      "format": "ELF 64-bit Linux x86-64, statically linked",
+      "embedded_version_string": "Smina Oct 15 2019.  Based on AutoDock Vina 1.1.2.",
+      "elf_build_id": "e25acbad334c31159ee31db82365822b8d38023e",
+      "provenance_status": "inherited_binary_identified_upstream_build_unresolved",
+      "inherited_from": {
+        "repository": "https://github.com/Medicine-Artificial-Intelligence/ProDock",
+        "revision": "6054bf9bda9b035c702a5bc8df1b8a15492a3ec5",
+        "path": "prodock/dock/binary/smina",
+        "binary_history_commit": "d28db7301c77d72db145741389cfb75d1001477e"
+      },
+      "exact_build_source_revision": null,
+      "complete_corresponding_source_available": false,
+      "complete_static_dependency_inventory_available": false,
+      "build_recipe_verified": false,
+      "binary_changed_by_audit": false,
+      "upstream_binary": null,
+      "project_license": "GPL version 2 (original project declaration)",
+      "license_paths": [
+        "licenses/LICENSE.GNU",
+        "licenses/LICENSE.APACHE"
+      ],
+      "notice_reference": {
+        "repository": "https://git.code.sf.net/p/smina/code",
+        "revision": "192d6fdeac509cdee182f978313383390b527961",
+        "is_exact_binary_source": false,
+        "project_license_url": "https://sourceforge.net/projects/smina/"
+      },
+      "unresolved": [
+        "Original download URL and checksum receipt",
+        "Exact corresponding source revision and any patches",
+        "Complete corresponding source and compilation/installation scripts",
+        "Compiler/linker command and static dependency versions/notices",
+        "No applicable written source offer recovered"
+      ],
+      "source_build_candidate": {
+        "repository": "https://git.code.sf.net/p/smina/code",
+        "revision": "f6ea4eacd2b07d0cc508b4ae8415ace202c92318",
+        "evidence": "Latest original-source commit visible before 2019-10-16; dated 2019-09-16. A chronological candidate, not proven original binary source.",
+        "built_or_qualified_by_this_audit": false
+      }
+    }
+  ],
+  "license_files": [
+    {
+      "path": "licenses/LICENSE.APACHE",
+      "size_bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "git_blob_sha1": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+      "source_repository": "https://git.code.sf.net/p/smina/code",
+      "source_revision": "192d6fdeac509cdee182f978313383390b527961",
+      "source_path": "LICENSE.APACHE",
+      "scope": "Recovered upstream license text; not a complete static dependency inventory."
+    },
+    {
+      "path": "licenses/LICENSE.GNU",
+      "size_bytes": 15220,
+      "sha256": "d8c320ffc0030d1b096ae4732b50d2b811cf95e9a9b7377c1127b2563e0a0388",
+      "git_blob_sha1": "d8cf7d463e2a4f064a157fa994bb394d3623b9cc",
+      "source_repository": "https://git.code.sf.net/p/smina/code",
+      "source_revision": "192d6fdeac509cdee182f978313383390b527961",
+      "source_path": "LICENSE.GNU",
+      "scope": "Recovered upstream license text; not a complete static dependency inventory."
+    }
+  ],
+  "notices": {
+    "path": "NOTICE.txt",
+    "size_bytes": 2291,
+    "sha256": "571919db83640da11807a936c0b32f5d53fce6c39891b21e97040c2a0f451c67",
+    "git_blob_sha1": "36c291204412ecfc0842ffac9ef5d4b094a43d2e"
+  }
+}

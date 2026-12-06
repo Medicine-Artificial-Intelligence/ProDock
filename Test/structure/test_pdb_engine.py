@@ -1,10 +1,9 @@
 import importlib
 import os
 import shutil
-import sys
 import tempfile
-import types
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 
@@ -61,13 +60,6 @@ class FakeCmd:
         return M()
 
 
-# ----------------------------------------------------------------------
-# Install fake pymol BEFORE importing target modules
-# ----------------------------------------------------------------------
-fake_pymol_mod = types.ModuleType("pymol")
-fake_pymol_mod.cmd = FakeCmd()
-sys.modules["pymol"] = fake_pymol_mod
-
 pdb_engine_mod = importlib.import_module("prodock.structure.pdb_engine")
 PDBEngine = pdb_engine_mod.PDBEngine
 
@@ -82,9 +74,10 @@ class TestPDBEngine(unittest.TestCase):
         self.base_out = Path(self.td) / "out" / "5N2F"
 
         # Fresh fake cmd per test to avoid state leakage
-        fake_pymol_mod.cmd = FakeCmd()
-        self.fake_cmd = fake_pymol_mod.cmd
-        pdb_engine_mod.cmd = self.fake_cmd
+        self.fake_cmd = FakeCmd()
+        mock_cmd = patch.object(pdb_engine_mod, "cmd", self.fake_cmd)
+        mock_cmd.start()
+        self.addCleanup(mock_cmd.stop)
 
         self._orig_fetch = getattr(fetch_mod, "fetch_pdb_to_dir", None)
         self._orig_convert_obabel = getattr(convert_mod, "convert_with_obabel", None)

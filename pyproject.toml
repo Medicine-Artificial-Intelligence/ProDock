@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "prodock"
-version = "0.5.0"
+version = "0.6.0"
 description = "ProDock — automation utilities for molecular docking workflows."
 readme = { file = "README.md", content-type = "text/markdown" }
 requires-python = ">=3.11"
@@ -12,9 +12,9 @@ license = "MIT"
 license-files = ["LICENSE"]
 
 authors = [
-  { name = "Hoang-Son Lai Le", email = "lelaihoangson@tamu.edu" },
-  { name = "Thanh-An Pham", email = "thanh-an.pham@etu.unistra.fr" },
-  { name = "Tieu Long Phan", email = "tieu@bioinf.uni-leipzig.de" }
+  { name = "Hoang-Son Lai Le" },
+  { name = "Thanh-An Pham" },
+  { name = "Tieu Long Phan" }
 ]
 
 classifiers = [
@@ -25,7 +25,7 @@ classifiers = [
   "Programming Language :: Python :: 3 :: Only",
   "Programming Language :: Python :: 3.11",
   "License :: OSI Approved :: MIT License",
-  "Operating System :: OS Independent"
+  "Operating System :: POSIX :: Linux"
 ]
 
 keywords = ["docking", "molecular-docking", "bioinformatics", "rdkit", "vina"]
@@ -35,6 +35,8 @@ dependencies = [
   "prolif>=2.0.3",
   "openbabel-wheel==3.1.1.21",
   "meeko>=0.6.1",
+  "pdbfixer>=1.12.0",
+  "openmm>=8.2",
   "py3Dmol>=2.5.2",
   "pandas",
   "tqdm",
@@ -45,6 +47,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+protonation = ["dimorphite-dl==2.1.0"]
+quality = ["posebusters>=0.3"]
 docs = [
   "sphinx>=7.4,<10",
   "pydata-sphinx-theme>=0.15",
@@ -66,6 +70,8 @@ test = [
 
 [project.scripts]
 prodock = "prodock.cli:main"
+prodock-rescore = "prodock.postprocess.gnina_rescore:main"
+prodock-rescore-many = "prodock.postprocess.rescoring.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/Medicine-Artificial-Intelligence/ProDock"
@@ -74,6 +80,11 @@ Issues = "https://github.com/Medicine-Artificial-Intelligence/ProDock/issues"
 Documentation = "https://prodock.readthedocs.io/en/latest/"
 
 [tool.hatch.build.targets.wheel]
+exclude = [
+  "prodock/dock/binary/smina",
+  "prodock/dock/binary/qvina",
+  "prodock/dock/binary/qvina-w"
+]
 packages = ["prodock"]
 include = [
   "README.md",
@@ -82,9 +93,24 @@ include = [
 ]
 
 [tool.hatch.build.targets.sdist]
+artifacts = ["/Data/testcase/post/*/results/logs/*/*.log"]
+exclude = [
+  "prodock/dock/binary/smina",
+  "prodock/dock/binary/qvina",
+  "prodock/dock/binary/qvina-w"
+]
 include = [
+  "hatch_build.py",
+  "Test",
+  "Data/testcase",
+  "doc/guides",
+  "Project/Optimization_script/optuna_combine_all_structure.py",
+  "Project/Optimization_script/run_all_proteins_optimization.py",
   "prodock",
   "README.md",
   "CHANGELOG.md",
   "LICENSE"
 ]
+
+[tool.hatch.build.hooks.custom]
+path = "hatch_build.py"

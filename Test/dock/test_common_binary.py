@@ -1,3 +1,4 @@
+import os
 import tempfile
 import shutil
 import unittest
@@ -248,7 +249,7 @@ class TestCommonBinary(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             eng.run()
 
-    @patch("prodock.dock.common_binary.subprocess.run")
+    @patch("prodock.dock.common_binary.subprocess.Popen")
     @patch.object(_MiniEngine, "_resolve_executable", return_value="/fake/bin/engine")
     def test_run_success_calls_subprocess_and_creates_parents(
         self, mock_resolve, mock_run
@@ -267,6 +268,7 @@ class TestCommonBinary(unittest.TestCase):
             .set_log(self.td / "nested/out/lig.log")
         )
 
+        mock_run.return_value.wait.return_value = 0
         result = eng.run()
 
         self.assertIs(result, eng)
@@ -279,10 +281,10 @@ class TestCommonBinary(unittest.TestCase):
 
         args, kwargs = mock_run.call_args
         self.assertEqual(args[0][0], "/fake/bin/engine")
-        self.assertEqual(kwargs["check"], True)
-        self.assertEqual(kwargs["timeout"], 12.5)
+        self.assertEqual(kwargs["start_new_session"], os.name == "posix")
+        mock_run.return_value.wait.assert_called_once_with(timeout=12.5)
 
-    @patch("prodock.dock.common_binary.subprocess.run")
+    @patch("prodock.dock.common_binary.subprocess.Popen")
     @patch.object(_MiniEngine, "_resolve_executable", return_value="/fake/bin/engine")
     def test_run_uses_override_values(self, mock_resolve, mock_run):
         eng = (
@@ -294,6 +296,7 @@ class TestCommonBinary(unittest.TestCase):
             .set_num_modes(9)
         )
 
+        mock_run.return_value.wait.return_value = 0
         eng.run(exhaustiveness=77, n_poses=2)
 
         args, kwargs = mock_run.call_args
@@ -304,7 +307,7 @@ class TestCommonBinary(unittest.TestCase):
         self.assertEqual(cmd[ex_idx + 1], "77")
         self.assertEqual(cmd[nm_idx + 1], "2")
 
-    @patch("prodock.dock.common_binary.subprocess.run")
+    @patch("prodock.dock.common_binary.subprocess.Popen")
     @patch.object(_MiniEngine, "_resolve_executable", return_value="/fake/bin/engine")
     def test_called_property_contains_shell_quoted_command(
         self, mock_resolve, mock_run
@@ -319,6 +322,7 @@ class TestCommonBinary(unittest.TestCase):
             .set_out(out_path)
         )
 
+        mock_run.return_value.wait.return_value = 0
         eng.run()
 
         self.assertIsNotNone(eng.called)

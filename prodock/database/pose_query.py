@@ -99,6 +99,7 @@ from typing import Any, Mapping, Optional, Sequence, Union
 import pandas as pd
 from rdkit.Chem import rdchem
 
+from ._interaction_views import compact_summary, fingerprint_matrix
 from .query import (
     build_interaction_where_clause,
     build_pose_where_clause,
@@ -490,8 +491,10 @@ class PoseQuery:
             limit_sql = " LIMIT ?"
             params.append(int(limit))
 
+        # Do not read molecular BLOBs for metadata-only requests.
+        molecule_columns = "p.mol_blob, p.mol_is_compressed," if include_mol else ""
         rows = self._conn.execute(
-            """
+            f"""
             SELECT
                 p.pose_db_id,
                 p.pose_id,
@@ -502,8 +505,7 @@ class PoseQuery:
                 s.affinity,
                 s.score_json,
                 s.metadata_json AS score_metadata_json,
-                p.mol_blob,
-                p.mol_is_compressed,
+                {molecule_columns}
                 p.metadata_json AS pose_metadata_json,
                 p.created_at
             FROM poses AS p
@@ -861,7 +863,7 @@ class PoseQuery:
         self,
         *,
         interaction_id: Optional[int] = None,
-        pose_db_id: Optional[int] = None,
+        pose_db_id: Optional[Union[int, Sequence[int]]] = None,
         pose_id: FilterStr = None,
         receptor_id: FilterStr = None,
         ligand_id: FilterStr = None,
@@ -876,6 +878,10 @@ class PoseQuery:
         as_dataframe: bool = False,
         order_by: Optional[Union[str, Sequence[str]]] = None,
         limit: Optional[int] = None,
+        distance_min: Optional[float] = None,
+        distance_max: Optional[float] = None,
+        angle_min: Optional[float] = None,
+        angle_max: Optional[float] = None,
     ) -> Union[list[InteractionRecord], pd.DataFrame]:
         """
         Query stored interactions using pose-level and residue-level filters.
@@ -884,8 +890,8 @@ class PoseQuery:
             Optional interaction primary-key filter.
         :type interaction_id: Optional[int]
         :param pose_db_id:
-            Optional internal pose id filter.
-        :type pose_db_id: Optional[int]
+            Optional internal pose id or sequence of ids. An empty sequence matches no rows.
+        :type pose_db_id: Optional[Union[int, Sequence[int]]]
         :param pose_id:
             Optional external pose id or sequence of ids.
         :type pose_id: FilterStr
@@ -959,6 +965,8 @@ class PoseQuery:
             residue_name=residue_name,
             residue_number=residue_number,
             residue_id=residue_id,
+            distance_min=distance_min, distance_max=distance_max,
+            angle_min=angle_min, angle_max=angle_max,
             ligand_residue=ligand_residue,
         )
         order_sql = resolve_order_by(
@@ -1090,6 +1098,10 @@ class PoseQuery:
         interaction_type: FilterStr = None,
         residue_id: FilterStr = None,
         return_by: str = "pose_key",
+        distance_min: Optional[float] = None,
+        distance_max: Optional[float] = None,
+        angle_min: Optional[float] = None,
+        angle_max: Optional[float] = None,
     ) -> dict[Union[int, str], dict[str, list[str]]]:
         """
         Return summarized interactions grouped by pose.
@@ -1141,46 +1153,14 @@ class PoseQuery:
             )
             print(summary)
         """
-        if isinstance(pose_db_id, int):
-            pose_db_id_filter = pose_db_id
-        else:
-            pose_db_id_filter = None
-
-        frame = self.interactions(
-            pose_db_id=pose_db_id_filter,
-            pose_id=pose_id,
-            receptor_id=receptor_id,
-            ligand_id=ligand_id,
-            engine=engine,
-            pose_rank=pose_rank,
-            interaction_type=interaction_type,
-            residue_id=residue_id,
-            as_dataframe=True,
+        return compact_summary(
+            self._conn, return_by=return_by,
+            pose_db_id=pose_db_id, pose_id=pose_id, receptor_id=receptor_id,
+            ligand_id=ligand_id, engine=engine, pose_rank=pose_rank,
+            interaction_type=interaction_type, residue_id=residue_id,
+            distance_min=distance_min, distance_max=distance_max,
+            angle_min=angle_min, angle_max=angle_max,
         )
-        if (
-            not frame.empty
-            and pose_db_id is not None
-            and not isinstance(pose_db_id, int)
-        ):
-            ids = {int(x) for x in pose_db_id}
-            frame = frame[frame["pose_db_id"].isin(ids)].copy()
-
-        out: dict[Union[int, str], dict[str, list[str]]] = {}
-        for row in frame.to_dict(orient="records"):
-            key = self._group_key_from_record(row, return_by=return_by)
-            bucket = out.setdefault(key, {})
-            residues = bucket.setdefault(str(row["interaction_type"]), [])
-            residue_text = row.get("residue_id")
-            if residue_text is None:
-                continue
-            residue_text = str(residue_text)
-            if residue_text not in residues:
-                residues.append(residue_text)
-
-        for bucket in out.values():
-            for residues in bucket.values():
-                residues.sort()
-        return out
 
     def interaction_details(
         self,
@@ -1194,6 +1174,10 @@ class PoseQuery:
         interaction_type: FilterStr = None,
         residue_id: FilterStr = None,
         return_by: str = "pose_key",
+        distance_min: Optional[float] = None,
+        distance_max: Optional[float] = None,
+        angle_min: Optional[float] = None,
+        angle_max: Optional[float] = None,
     ) -> dict[Union[int, str], dict[str, dict[str, list[dict[str, Any]]]]]:
         """
         Return detailed interactions grouped by pose.
@@ -1245,13 +1229,8 @@ class PoseQuery:
             )
             print(details)
         """
-        if isinstance(pose_db_id, int):
-            pose_db_id_filter = pose_db_id
-        else:
-            pose_db_id_filter = None
-
         frame = self.interactions(
-            pose_db_id=pose_db_id_filter,
+            pose_db_id=pose_db_id,
             pose_id=pose_id,
             receptor_id=receptor_id,
             ligand_id=ligand_id,
@@ -1259,6 +1238,8 @@ class PoseQuery:
             pose_rank=pose_rank,
             interaction_type=interaction_type,
             residue_id=residue_id,
+            distance_min=distance_min, distance_max=distance_max,
+            angle_min=angle_min, angle_max=angle_max,
             as_dataframe=True,
             order_by=[
                 "pose_db_id",
@@ -1267,13 +1248,6 @@ class PoseQuery:
                 "occurrence_index",
             ],
         )
-        if (
-            not frame.empty
-            and pose_db_id is not None
-            and not isinstance(pose_db_id, int)
-        ):
-            ids = {int(x) for x in pose_db_id}
-            frame = frame[frame["pose_db_id"].isin(ids)].copy()
 
         out: dict[Union[int, str], dict[str, dict[str, list[dict[str, Any]]]]] = {}
         for row in frame.to_dict(orient="records"):
@@ -1325,6 +1299,10 @@ class PoseQuery:
         mode: str = "binary",
         feature_sep: str = "::",
         index_by: str = "pose_key",
+        distance_min: Optional[float] = None,
+        distance_max: Optional[float] = None,
+        angle_min: Optional[float] = None,
+        angle_max: Optional[float] = None,
     ) -> pd.DataFrame:
         """
         Build a pose-by-feature interaction fingerprint matrix.
@@ -1385,64 +1363,57 @@ class PoseQuery:
             )
             print(fp.head())
         """
-        if mode not in {"binary", "count"}:
-            raise ValueError("mode must be 'binary' or 'count'")
-        if index_by not in {"pose_db_id", "pose_id", "pose_key"}:
-            raise ValueError("index_by must be 'pose_db_id', 'pose_id', or 'pose_key'")
-
-        if isinstance(pose_db_id, int):
-            pose_db_id_filter = pose_db_id
-        else:
-            pose_db_id_filter = None
-
-        frame = self.interactions(
-            pose_db_id=pose_db_id_filter,
-            pose_id=pose_id,
-            receptor_id=receptor_id,
-            ligand_id=ligand_id,
-            engine=engine,
-            pose_rank=pose_rank,
-            interaction_type=interaction_type,
-            residue_id=residue_id,
-            as_dataframe=True,
+        return fingerprint_matrix(
+            self._conn, mode=mode, index_by=index_by, feature_sep=feature_sep,
+            pose_db_id=pose_db_id, pose_id=pose_id, receptor_id=receptor_id,
+            ligand_id=ligand_id, engine=engine, pose_rank=pose_rank,
+            interaction_type=interaction_type, residue_id=residue_id,
+            distance_min=distance_min, distance_max=distance_max,
+            angle_min=angle_min, angle_max=angle_max,
         )
-        if (
-            not frame.empty
-            and pose_db_id is not None
-            and not isinstance(pose_db_id, int)
-        ):
-            ids = {int(x) for x in pose_db_id}
-            frame = frame[frame["pose_db_id"].isin(ids)].copy()
 
-        if frame.empty:
-            return pd.DataFrame()
+    def investigate_contacts(self, *, contacts_by_receptor, affinity_threshold=None,
+                             engine=None, top_rank=None, contact_state="any") -> pd.DataFrame:
+        """Inspect receptor-specific contacts, geometry and explicit missingness.
 
-        if index_by == "pose_db_id":
-            frame["_pose_index"] = frame["pose_db_id"]
-        elif index_by == "pose_id":
-            if frame["pose_id"].isna().any():
-                raise ValueError(
-                    "index_by='pose_id' requires all selected poses to have "
-                    "a stored pose_id"
-                )
-            frame["_pose_index"] = frame["pose_id"]
-        else:
-            frame["_pose_index"] = frame["pose_key"]
+        See :func:`prodock.database.investigation.investigate_contacts` for the
+        distinction between observed presence, verified absence and unknown.
+        No molecular blobs are read by this operation.
+        """
+        from .investigation import investigate_contacts
+        return investigate_contacts(self, contacts_by_receptor=contacts_by_receptor,
+                                    affinity_threshold=affinity_threshold,
+                                    engine=engine, top_rank=top_rank,
+                                    contact_state=contact_state)
 
-        frame["_feature"] = (
-            frame["interaction_type"].astype(str)
-            + feature_sep
-            + frame["residue_id"].astype(str)
-        )
-        counts = (
-            frame.groupby(["_pose_index", "_feature"], dropna=False)
-            .size()
-            .unstack(fill_value=0)
-            .sort_index()
-        )
-        if mode == "binary":
-            counts = (counts > 0).astype(int)
-        return counts
+    def compare_contacts(self, *, contacts_by_receptor, affinity_threshold=None,
+                         engine=None, top_rank=None) -> pd.DataFrame:
+        """Compare ligand contact states using explicit per-receptor definitions.
+
+        Presence means any selected pose has a matching stored event; absence
+        requires every selected pose to establish absence. Unselected receptor/
+        ligand pairs are marked not_selected. Exact ligand IDs are joined.
+        """
+        from .investigation import compare_contacts
+        return compare_contacts(self, contacts_by_receptor=contacts_by_receptor,
+                                affinity_threshold=affinity_threshold,
+                                engine=engine, top_rank=top_rank)
+
+    def export_investigation(self, destination, *, contacts_by_receptor,
+                             affinity_threshold=None, engine=None, top_rank=None,
+                             contact_state="any") -> Path:
+        """Atomically export a query, molecules, all selected events and provenance.
+
+        The destination must not already exist. Export uses one read snapshot;
+        stored molecular bytes and raw JSON fields are retained in poses.jsonl,
+        with SDF supplied as a convenience view. All files are hash-manifested.
+        """
+        from .investigation import export_investigation
+        return export_investigation(self, destination,
+                                    contacts_by_receptor=contacts_by_receptor,
+                                    affinity_threshold=affinity_threshold,
+                                    engine=engine, top_rank=top_rank,
+                                    contact_state=contact_state)
 
     def summary(self) -> pd.DataFrame:
         """

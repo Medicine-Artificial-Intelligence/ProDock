@@ -371,7 +371,16 @@ class SingleDock:
             self.engine,
             sorted(options.keys()),
         )
+        allowed = getattr(self._backend, "allowed_engine_options", None)
+        if allowed is not None and set(options) - allowed:
+            raise ValueError(f"Unsupported {self.engine} engine options: {sorted(set(options) - allowed)}")
         for key, value in options.items():
+            arguments = (value,)
+            if key == "extra_args":
+                if isinstance(value, (list, tuple)) and all(isinstance(arg, str) for arg in value):
+                    arguments = tuple(value)
+                elif not isinstance(value, str):
+                    raise ValueError("extra_args must be a string or a sequence of argument strings")
             setter = getattr(self, f"set_{key}", None)
             if callable(setter):
                 logger.debug(
@@ -380,7 +389,7 @@ class SingleDock:
                     key,
                     value,
                 )
-                setter(value)
+                setter(*arguments)
                 continue
 
             backend_setter = getattr(self._backend, f"set_{key}", None)
@@ -391,7 +400,7 @@ class SingleDock:
                     key,
                     value,
                 )
-                backend_setter(value)
+                backend_setter(*arguments)
                 continue
 
             logger.debug(

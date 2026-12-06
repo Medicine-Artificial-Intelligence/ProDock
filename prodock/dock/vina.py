@@ -4,6 +4,8 @@ import json
 import os
 import sys
 import tempfile
+import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Tuple, cast
 
@@ -77,6 +79,7 @@ class VinaEngine(DockBackend):
         seed: Optional[int] = None,
         verbosity: int = 1,
         no_refine: bool = False,
+        reuse_maps: bool = False,
     ) -> None:
         """
         Initialize the Vina backend.
@@ -107,6 +110,7 @@ class VinaEngine(DockBackend):
         self._seed = seed
         self.verbosity = verbosity
         self.no_refine = no_refine
+        self.reuse_maps = bool(reuse_maps)
 
         self._receptor: Optional[Path] = None
         self._ligand: Optional[Path] = None
@@ -118,6 +122,13 @@ class VinaEngine(DockBackend):
         self._log: Optional[Path] = None
         self._last_called: Optional[str] = None
         self._metadata: Dict[str, Any] = {}
+        self._timeout: Optional[float] = None
+
+    def set_timeout(self, seconds: Optional[float]) -> "VinaEngine":
+        if seconds is not None and seconds <= 0:
+            raise ValueError("timeout must be positive")
+        self._timeout = seconds
+        return self
 
     @property
     def metadata(self) -> Dict[str, Any]:
@@ -696,6 +707,20 @@ class VinaEngine(DockBackend):
             )
         """
         self._validate_ready()
+        if self._timeout is not None:
+            if self.reuse_maps:
+                from .native_worker import run_reusable_backend as run_backend
+            else:
+                from .supervised import run_backend
+            result = run_backend(self, {"exhaustiveness": exhaustiveness, "n_poses": n_poses}, self._timeout)
+            self._metadata = {**result["metadata"], "hard_timeout": self._timeout, "native_process_isolation": True}
+            if self.reuse_maps:
+                self._metadata["persistent_native_worker"] = {
+                    "pid": result["pid"], "reused": result["worker_reused"],
+                    "contract": result["worker_contract"], "evidence": result.get("worker_evidence"),
+                }
+            self._last_called = result["called"]
+            return self
         ex = exhaustiveness if exhaustiveness is not None else self._exhaustiveness
         nm = n_poses if n_poses is not None else self._num_modes
         if ex is None:
@@ -704,26 +729,34 @@ class VinaEngine(DockBackend):
             nm = 9
 
         Vina = self._import_vina()
-        vina = Vina(
-            sf_name=self.sf_name,
-            cpu=self._cpu,
-            seed=self._seed,
-            verbosity=self.verbosity,
-            no_refine=self.no_refine,
-        )
-        vina.set_receptor(str(self._receptor))
-        vina.set_ligand_from_file(str(self._ligand))
-        vina.compute_vina_maps(center=list(self._center), box_size=list(self._size))
+        @contextmanager
+        def acquire():
+            if self.reuse_maps:
+                from .vina_cache import context
+                with context(Vina, self._receptor, center=self._center, size=self._size,
+                             sf_name=self.sf_name, cpu=self._cpu, seed=self._seed,
+                             verbosity=self.verbosity, no_refine=self.no_refine) as value:
+                    yield value
+            else:
+                vina = Vina(sf_name=self.sf_name, cpu=self._cpu, seed=self._seed,
+                            verbosity=self.verbosity, no_refine=self.no_refine)
+                vina.set_receptor(str(self._receptor))
+                yield vina, {"hit": False, "storage": "disabled"}
 
-        _, captured_output = self._capture_native_output(
-            vina.dock,
-            exhaustiveness=int(ex),
-            n_poses=int(nm),
-        )
-
-        if self._out is not None:
-            self._out.parent.mkdir(parents=True, exist_ok=True)
-            vina.write_poses(str(self._out), n_poses=int(nm), overwrite=True)
+        started = time.perf_counter()
+        with acquire() as (vina, map_reuse):
+            vina.set_ligand_from_file(str(self._ligand))
+            if not self.reuse_maps:
+                vina.compute_vina_maps(center=list(self._center), box_size=list(self._size))
+            setup_seconds = time.perf_counter() - started
+            docking_started = time.perf_counter()
+            _, captured_output = self._capture_native_output(
+                vina.dock, exhaustiveness=int(ex), n_poses=int(nm),
+            )
+            docking_seconds = time.perf_counter() - docking_started
+            if self._out is not None:
+                self._out.parent.mkdir(parents=True, exist_ok=True)
+                vina.write_poses(str(self._out), n_poses=int(nm), overwrite=True)
 
         self._last_called = (
             "vina.Vina(sf_name={!r}, cpu={!r}, seed={!r}, verbosity={!r}, no_refine={!r})"
@@ -742,7 +775,15 @@ class VinaEngine(DockBackend):
             int(ex),
             int(nm),
         )
+        if self.reuse_maps:
+            self._last_called = (f"VinaContext(receptor={str(self._receptor)!r}, center={self._center!r}, "
+                                 f"size={self._size!r}, seed={self._seed!r}, map_reuse={map_reuse!r})"
+                                 f".set_ligand_from_file({str(self._ligand)!r})"
+                                 f".dock(exhaustiveness={int(ex)}, n_poses={int(nm)})")
         self._metadata = {
+            "map_reuse": map_reuse,
+            "setup_seconds": setup_seconds,
+            "docking_seconds": docking_seconds,
             "receptor": str(self._receptor),
             "ligand": str(self._ligand),
             "center": list(self._center),

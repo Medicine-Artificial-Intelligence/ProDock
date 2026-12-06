@@ -1,0 +1,26 @@
+Explicit author-residue namespace adapter
+
+from prodock.postprocess.interaction.author_residues import (
+    build_mapping, map_events_by_pose, map_details_by_pose)
+
+# preparation_rows comes from the actual receptor preparation provenance.
+# Each row has residue_name, author_residue, segment_chain, author_chain.
+# Retain insertion codes in author_residue. Do not construct guessed maps.
+mappings = {receptor_id: build_mapping(preparation_rows)[0]}
+receptor_by_pose = {row.pose_id: row.receptor_id for row in input_frame.itertuples()}
+author_events = map_events_by_pose(result.interaction_dict(), receptor_by_pose, mappings)
+author_details = map_details_by_pose(result.summary_dict(kind="detail"), receptor_by_pose, mappings)
+
+# Retain original events, errors and measured/failed states. Insert only measured
+# payloads; an empty event list alone must not be interpreted as measured absence.
+# Save mapping, source hashes and preparation settings in a new run configuration.
+database.create_run(name="author-namespace-analysis", config={"mapping": mappings})
+database.insert_dataframe(measured_frame,
+    interactions_by_pose={pid: author_details[pid] for pid in measured_pose_ids})
+
+This opt-in helper changes identifiers only. It does not change coordinates,
+atom indices, event geometry, docking scores, or pose recovery. The default
+profiler still reports prepared-receptor labels. Multi-receptor input requires
+an explicit mapping for every receptor. Keep archived raw outputs immutable.
+Validation covers the recorded Linux environment and actual 652-pose pilot;
+it does not establish cross-platform support or scientific screening accuracy.

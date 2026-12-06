@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 import concurrent.futures
+import hashlib
+import json
+import math
+import os
+import tempfile
 import time
 import traceback
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple, Union
 
 try:
     from tqdm import tqdm  # type: ignore
@@ -13,9 +18,55 @@ except Exception:  # pragma: no cover - optional dependency
     tqdm = None  # type: ignore
 
 from .config import BatchConfig, DockRow, ReceptorSpec
+from .pool_control import cancelling_pool, worker_cancellation
+from .runtime import Checkpoint, IdentitySnapshot, atomic_json, compatibility_key, cpu_allocation, gpu_device, gpu_owner, prepare_payload, task_identity
 
 PathLike = Union[str, Path]
 Vec3 = Tuple[float, float, float]
+_USE_CONFIGURED_COSTS = object()
+
+
+def prepare_execution_payload(payload, workers, allocation):
+    """Resolve resource and backend settings before grouping or certification.
+
+    The preparation/docking streaming coordinator shares this boundary with
+    BatchDock. In particular, a named GPU search policy must not acquire an
+    identity from unresolved CPU-oriented settings.
+    """
+    prepared = prepare_payload(payload, workers, allocation)
+    if prepared["engine_name"].lower() == "unidock":
+        from .unidock import resolve_search_policy
+        prepared = resolve_search_policy(prepared)
+    return prepared
+
+
+def validate_worker_result(payload, raw):
+    """Reject results that do not belong to the submitted immutable task."""
+    for key in ("job_id", "ligand_id", "receptor_id", "engine_name", "out_path", "log_path"):
+        if raw.get(key) != payload.get(key):
+            raise RuntimeError(f"Worker returned mismatched {key} for {payload['job_id']!r}")
+
+
+def _snapshot_estimated_costs(
+    estimated_costs: Optional[Mapping[str, float]],
+) -> Optional[Dict[str, float]]:
+    if estimated_costs is None:
+        return None
+    if not isinstance(estimated_costs, Mapping):
+        raise ValueError("estimated_costs must be a mapping keyed by job ID")
+    costs = dict(estimated_costs)
+    if any(
+        isinstance(value, bool) or not isinstance(value, (int, float))
+        or value <= 0 or (isinstance(value, float) and not math.isfinite(value))
+        for value in costs.values()
+    ):
+        raise ValueError("Each estimated cost must be a positive finite number")
+    return costs
+
+
+def cancellable_worker_batch(payloads):
+    with worker_cancellation():
+        return worker_process_batch(payloads)
 
 
 @dataclass
@@ -107,7 +158,7 @@ class DockTask:
     :type retries: int
 
     :param timeout:
-        Optional timeout placeholder for future orchestration logic.
+        Optional wall-clock timeout enforced by supported binary backends.
     :type timeout: Optional[float]
     """
 
@@ -131,6 +182,8 @@ class DockTask:
     log_path: Optional[str] = None
     retries: int = 1
     timeout: Optional[float] = None
+    reuse_cache_dir: Optional[str] = None
+    execution_context: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -202,6 +255,19 @@ class DockResult:
 
 
 def worker_process_job_using_singledock(task_dict: Dict[str, Any]) -> Dict[str, Any]:
+    """Execute one task while holding exclusive ownership of its GPU, if any."""
+    with gpu_owner(gpu_device(task_dict)):
+        return _run_task(task_dict)
+
+
+def worker_process_batch(payloads: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    if payloads[0]["engine_name"].lower() == "unidock":
+        from .unidock import run_task_batch
+        return run_task_batch(payloads)
+    return [worker_process_job_using_singledock(payload) for payload in payloads]
+
+
+def _run_task(task_dict: Dict[str, Any]) -> Dict[str, Any]:
     """
     Execute one serialized :class:`DockTask` using :class:`SingleDock`.
 
@@ -235,6 +301,15 @@ def worker_process_job_using_singledock(task_dict: Dict[str, Any]) -> Dict[str, 
         )
         result = worker_process_job_using_singledock(asdict(task))
     """
+    if task_dict.get("reuse_cache_dir"):
+        from .reuse import run_cached_task
+        try:
+            return run_cached_task(task_dict, _run_task)
+        except Exception as exc:
+            return asdict(DockResult(job_id=task_dict["job_id"], receptor_id=task_dict["receptor_id"],
+                                    engine_name=task_dict["engine_name"], ligand_id=task_dict["ligand_id"],
+                                    success=False, error=str(exc), traceback=traceback.format_exc(),
+                                    out_path=task_dict.get("out_path"), log_path=task_dict.get("log_path")))
     start = time.time()
     task = DockTask(**task_dict)
 
@@ -262,6 +337,7 @@ def worker_process_job_using_singledock(task_dict: Dict[str, Any]) -> Dict[str, 
 
     while attempt < max(1, task.retries):
         attempt += 1
+        staged: Dict[str, str] = {}
         try:
             sd = SingleDock(engine=task.engine_name)
             sd.set_receptor(task.receptor, validate=False)
@@ -280,18 +356,35 @@ def worker_process_job_using_singledock(task_dict: Dict[str, Any]) -> Dict[str, 
                 sd.set_cpu(task.cpu)
             if task.seed is not None:
                 sd.set_seed(task.seed)
-            if task.out_path:
-                Path(task.out_path).parent.mkdir(parents=True, exist_ok=True)
-                sd.set_out(task.out_path)
-            if task.log_path:
-                Path(task.log_path).parent.mkdir(parents=True, exist_ok=True)
-                sd.set_log(task.log_path)
             if task.executable:
                 sd.set_executable(task.executable)
             if task.engine_options:
                 sd.apply_engine_options(task.engine_options)
 
+            if task.timeout is not None:
+                setter = getattr(sd._backend, "set_timeout", None)
+                if not callable(setter):
+                    raise ValueError(f"{task.engine_name} does not support a hard timeout; use a supervised binary backend")
+                setter(task.timeout)
+            # Private siblings preserve the output extension expected by each
+            # engine and keep a failed retry from replacing a valid artifact.
+            for key, setter in (("out_path", sd.set_out), ("log_path", sd.set_log)):
+                target = getattr(task, key)
+                if target:
+                    destination = Path(target)
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    fd, temporary = tempfile.mkstemp(prefix="." + destination.stem + "-", suffix=destination.suffix, dir=destination.parent)
+                    os.close(fd)
+                    Path(temporary).unlink()
+                    staged[key] = temporary
+                    setter(temporary)
+
             res = sd.run(exhaustiveness=task.exhaustiveness, n_poses=task.n_poses)
+            if task.out_path and (not Path(staged["out_path"]).is_file() or not Path(staged["out_path"]).stat().st_size):
+                raise RuntimeError("Successful docking produced no nonempty pose artifact")
+            for key in ("log_path", "out_path"):
+                if key in staged and Path(staged[key]).is_file():
+                    os.replace(staged[key], getattr(task, key))
             return asdict(
                 DockResult(
                     job_id=task.job_id,
@@ -303,7 +396,7 @@ def worker_process_job_using_singledock(task_dict: Dict[str, Any]) -> Dict[str, 
                     log_path=task.log_path,
                     called=res.artifacts.called,
                     elapsed=time.time() - start,
-                    metadata=res.artifacts.metadata,
+                    metadata={**res.artifacts.metadata, "attempts": attempt, "seed": task.engine_options.get("seed", task.seed), "cpu": task.cpu},
                 )
             )
         except Exception as exc:  # pragma: no cover - runtime/backend dependent
@@ -311,6 +404,9 @@ def worker_process_job_using_singledock(task_dict: Dict[str, Any]) -> Dict[str, 
             last_trace = traceback.format_exc()
             if attempt < max(1, task.retries):
                 time.sleep(min(1.0, 0.15 * attempt))
+        finally:
+            for temporary in staged.values():
+                Path(temporary).unlink(missing_ok=True)
 
     return asdict(
         DockResult(
@@ -396,6 +492,16 @@ class BatchDock:
         default_retries: int = 1,
         timeout: Optional[float] = None,
         tmp_root: Optional[PathLike] = None,
+        reuse_cache_dir: Optional[PathLike] = None,
+        vina_reuse_maps: bool = False,
+        cpu_budget: Optional[int] = None,
+        max_pending_per_worker: int = 2,
+        checkpoint_path: Optional[PathLike] = None,
+        resume: bool = True,
+        manifest_path: Optional[PathLike] = None,
+        ordered: bool = False,
+        gpu_batch_size: int = 1,
+        estimated_costs: Optional[Mapping[str, float]] = None,
     ) -> None:
         """
         Initialize a batch docking orchestrator.
@@ -424,13 +530,32 @@ class BatchDock:
         :param tmp_root:
             Optional temporary root directory placeholder.
         :type tmp_root: Optional[PathLike]
+
+        :param estimated_costs:
+            Default dispatch priorities for finite CPU batches, keyed by the
+            exact declared ``DockTask.job_id`` values. Set ``ordered=True`` to
+            use this option. The mapping is copied when the batch is built.
         """
+        self.reuse_cache_dir = str(Path(reuse_cache_dir).resolve()) if reuse_cache_dir else None
+        self.vina_reuse_maps = bool(vina_reuse_maps)
         self.default_engine = engine
         self.n_jobs = max(1, int(n_jobs or 1))
         self.progress = bool(progress and tqdm is not None)
         self.default_retries = max(1, int(default_retries or 1))
         self.timeout = timeout
         self.tmp_root = Path(tmp_root) if tmp_root else None
+        self.cpu_budget = cpu_budget
+        if max_pending_per_worker not in (1, 2):
+            raise ValueError("max_pending_per_worker must be 1 or 2")
+        self.max_pending_per_worker = max_pending_per_worker
+        self.checkpoint_path = checkpoint_path
+        self.resume = bool(resume)
+        self.manifest_path = manifest_path
+        self.ordered = bool(ordered)
+        self._estimated_costs = _snapshot_estimated_costs(estimated_costs)
+        if gpu_batch_size not in (1, 16, 64, 256):
+            raise ValueError("gpu_batch_size must be 1, 16, 64 or 256")
+        self.gpu_batch_size = gpu_batch_size
 
     def _default_out_for(
         self, receptor_id: str, engine_name: str, ligand_id: str
@@ -838,7 +963,12 @@ class BatchDock:
                     )
         return tasks
 
-    def run_tasks(self, tasks: Iterable[DockTask]) -> List[DockResult]:
+    def run_tasks(
+        self,
+        tasks: Iterable[DockTask],
+        *,
+        estimated_costs=_USE_CONFIGURED_COSTS,
+    ) -> List[DockResult]:
         """
         Execute a collection of normalized docking tasks.
 
@@ -846,9 +976,24 @@ class BatchDock:
         Otherwise they are distributed through a
         :class:`concurrent.futures.ProcessPoolExecutor`.
 
+        Results retain historical completion order; ``ordered=True`` provides
+        caller order. At most two pending tasks per worker are
+        retained. ``cpu_budget`` is further bounded by Slurm/CPU affinity.
+        ``checkpoint_path`` enables transactional restart verification;
+        ``manifest_path`` records task IDs in caller order, including failures.
+        Timing a call externally includes checkpoint and manifest I/O.
+
         :param tasks:
             Iterable of normalized docking tasks.
         :type tasks: Iterable[DockTask]
+        :param estimated_costs:
+            Optional override of the configured priority estimates. Pass
+            ``None`` to use caller-order dispatch for this invocation. A mapping
+            must contain a positive finite estimate for every declared task's
+            ``DockTask.job_id``. Higher estimates dispatch first. This requires
+            a list or tuple of supported CPU tasks and ``ordered=True``. Ties,
+            results and manifest indices retain caller order.
+        :type estimated_costs: Optional[Mapping[str, float]]
 
         :returns:
             List of docking results.
@@ -861,30 +1006,239 @@ class BatchDock:
             tasks = batch.create_tasks(rows)
             results = batch.run_tasks(tasks)
         """
-        task_list = list(tasks)
-        if not task_list:
-            return []
+        # Only the result list and lightweight identity indexes grow with input
+        # size. Tasks, payloads and submitted futures remain bounded.
+        started = time.monotonic()
+        allocation = cpu_allocation(self.cpu_budget)
+        if self.n_jobs > allocation:
+            raise ValueError(f"workers ({self.n_jobs}) exceeds CPU allocation ({allocation})")
+        # Finite built-in sequences can be checked before any expensive work.
+        # Do not consume arbitrary iterators here: their yields may observe
+        # completed writes and deliberately interleave with execution.
+        declared_manifest = []
+        finite_input = type(tasks) in (list, tuple)
+        costs = (self._estimated_costs if estimated_costs is _USE_CONFIGURED_COSTS
+                 else _snapshot_estimated_costs(estimated_costs))
+        prioritize = costs is not None
+        if prioritize and (not finite_input or not self.ordered):
+            raise ValueError("estimated_costs requires a list or tuple and ordered=True")
+        if finite_input:
+            declared_ids, declared_paths = set(), set()
+            for index, task in enumerate(tasks):
+                payload = prepare_execution_payload(asdict(task), self.n_jobs, allocation)
+                if prioritize:
+                    engine = payload["engine_name"].lower()
+                    if engine not in {
+                        "vina", "smina", "qvina", "qvina-w", "gnina", "gnina-1.3.3",
+                        "gnina-1.3.3-fast", "gnina-1.3.3-default1.0",
+                    } or gpu_device(payload) is not None:
+                        raise ValueError("estimated_costs supports only independent CPU tasks")
+                if task.job_id in declared_ids:
+                    raise ValueError(f"Duplicate docking job_id: {task.job_id!r}")
+                declared_ids.add(task.job_id)
+                for key in ("out_path", "log_path"):
+                    if payload.get(key):
+                        destination = str(Path(payload[key]).resolve())
+                        if destination in declared_paths:
+                            raise ValueError(f"Docking tasks share an output path: {destination}")
+                        declared_paths.add(destination)
+                declared_manifest.append({"index": index, "job_id": task.job_id,
+                    "ligand_id": task.ligand_id, "receptor_id": task.receptor_id,
+                    "engine_name": task.engine_name, "out_path": task.out_path,
+                    "seed": payload["engine_options"].get("seed", task.seed),
+                    "cpu": payload["cpu"], "status": "pending"})
+            if prioritize and costs.keys() != declared_ids:
+                raise ValueError("estimated_costs must match the declared task IDs exactly")
+            if self.manifest_path:
+                atomic_json(self.manifest_path, {"schema": 1,
+                    "declaration_complete": True, "execution_finalized": False,
+                    "tasks": declared_manifest})
+        journal = Checkpoint(self.checkpoint_path) if self.checkpoint_path else None
+        snapshot = IdentitySnapshot() if journal else None
+        results: List[Optional[DockResult]] = [None] * len(declared_manifest) if prioritize else []
+        completed: List[DockResult] = []
+        identities: set[str] = set()
+        destinations: set[str] = set()
+        manifest: List[Dict[str, Any]] = declared_manifest.copy() if prioritize else []
+        if prioritize:
+            source = iter(sorted(enumerate(tasks), key=lambda item: -costs[item[1].job_id]))
+        else:
+            source = enumerate(tasks)
+        bar = tqdm(desc="BatchDock", unit="task") if self.progress and tqdm is not None else None
 
-        payloads = [asdict(task) for task in task_list]
+        def next_payload():
+            index, task = next(source)
+            payload = prepare_execution_payload(asdict(task), self.n_jobs, allocation)
+            if payload["engine_name"].lower() == "unidock":
+                payload["execution_context"] = {**payload.get("execution_context", {}), "gpu_batch_size": self.gpu_batch_size}
+            if task.job_id in identities:
+                raise ValueError(f"Duplicate docking job_id: {task.job_id!r}")
+            identities.add(task.job_id)
+            for key in ("out_path", "log_path"):
+                if payload.get(key):
+                    destination = str(Path(payload[key]).resolve())
+                    if destination in destinations:
+                        raise ValueError(f"Docking tasks share an output path: {destination}")
+                    destinations.add(destination)
+            payload["reuse_cache_dir"] = payload.get("reuse_cache_dir") or self.reuse_cache_dir
+            if self.vina_reuse_maps and payload["engine_name"].lower() == "vina":
+                payload["engine_options"] = {**payload["engine_options"], "reuse_maps": True}
+            # Validate visibility before launching any GPU process.
+            device = gpu_device(payload)
+            identity = task_identity(payload, snapshot) if journal else None
+            entry = {"index": index, "job_id": task.job_id, "ligand_id": task.ligand_id,
+                     "receptor_id": task.receptor_id, "engine_name": task.engine_name,
+                     "seed": payload["engine_options"].get("seed", task.seed),
+                     "cpu": payload["cpu"], "device": device, "identity": identity,
+                     "out_path": task.out_path, "status": "pending"}
+            if prioritize:
+                manifest[index] = entry
+            else:
+                results.append(None)
+                manifest.append(entry)
+            return index, payload, identity, device
 
-        if self.n_jobs == 1:
-            return [
-                DockResult(**worker_process_job_using_singledock(payload))
-                for payload in payloads
-            ]
+        def record(index, payload, identity, raw, resumed=False):
+            validate_worker_result(payload, raw)
+            if journal and not resumed:
+                # Inputs must still describe the executed calculation when the
+                # transaction is committed; never certify a moving input.
+                try:
+                    for member_input in payload.get("execution_context", {}).get("declared_batch_inputs", []):
+                        snapshot.digest(member_input)
+                    unchanged = task_identity(payload, snapshot) == identity
+                except (RuntimeError, OSError):
+                    unchanged = False
+                if not unchanged:
+                    raw = {**raw, "success": False, "error": "Docking inputs or executable changed during execution"}
+                journal.put(payload["job_id"], identity, raw)
+            result = DockResult(**raw)
+            results[index] = result
+            completed.append(result)
+            manifest[index].update(status="complete" if result.success else "failed", resumed=resumed,
+                                   error=result.error, elapsed=result.elapsed)
+            if bar is not None:
+                bar.update(1)
 
-        results: List[DockResult] = []
-        with concurrent.futures.ProcessPoolExecutor(max_workers=self.n_jobs) as pool:
-            futures = [
-                pool.submit(worker_process_job_using_singledock, payload)
-                for payload in payloads
-            ]
-            iterator = concurrent.futures.as_completed(futures)
-            if self.progress and tqdm is not None:
-                iterator = tqdm(iterator, total=len(futures), desc="BatchDock")
-            for future in iterator:
-                results.append(DockResult(**future.result()))
-        return results
+        lookahead = None
+        def next_unit():
+            nonlocal lookahead
+            while True:
+                unit = []
+                while True:
+                    if lookahead is not None:
+                        item, lookahead = lookahead, None
+                    else:
+                        try:
+                            item = next_payload()
+                        except StopIteration:
+                            if unit:
+                                break
+                            raise
+                    index, payload, identity, device = item
+                    if unit and compatibility_key(payload) != compatibility_key(unit[0][1]):
+                        lookahead = item
+                        break
+                    unit.append(item)
+                    batch_limit = self.gpu_batch_size if payload["engine_name"].lower() == "unidock" else 1
+                    if len(unit) == batch_limit:
+                        break
+                # Uni-Dock sampling depends on ordered group composition. Bind
+                # that original group BEFORE filtering checkpoint hits; otherwise
+                # a partial resume also silently merges unrelated pending groups.
+                if journal and unit[0][1]["engine_name"].lower() == "unidock":
+                    members = [item[1]["job_id"] for item in unit]
+                    member_inputs = [str(Path(item[1]["ligand"]).resolve()) for item in unit]
+                    group_identity = hashlib.sha256(json.dumps(
+                        [item[2] for item in unit], separators=(",", ":")).encode()).hexdigest()
+                    bound = []
+                    for index, payload, _, device in unit:
+                        payload["execution_context"] = {**payload["execution_context"],
+                            "declared_batch_identity": group_identity,
+                            "declared_batch_members": members,
+                            "declared_batch_inputs": member_inputs}
+                        identity = task_identity(payload, snapshot)
+                        manifest[index].update(identity=identity, declared_batch_identity=group_identity,
+                                               declared_batch_members=members)
+                        bound.append((index, payload, identity, device))
+                    unit = bound
+                pending_unit = []
+                for index, payload, identity, device in unit:
+                    cached = journal.get(payload["job_id"], identity) if journal and self.resume else None
+                    if cached is not None:
+                        record(index, payload, identity, cached, True)
+                    else:
+                        pending_unit.append((index, payload, identity, device))
+                if pending_unit:
+                    return pending_unit
+
+        def record_unit(unit, raw_results):
+            by_id = {raw["job_id"]: raw for raw in raw_results}
+            if len(by_id) != len(unit) or set(by_id) != {item[1]["job_id"] for item in unit}:
+                raise RuntimeError("Batch worker returned mismatched or duplicate task identities")
+            for index, payload, identity, _ in unit:
+                record(index, payload, identity, by_id[payload["job_id"]])
+
+        try:
+            if self.n_jobs == 1:
+                while True:
+                    try:
+                        unit = next_unit()
+                    except StopIteration:
+                        break
+                    record_unit(unit, worker_process_batch([item[1] for item in unit]))
+            else:
+                limit = self.n_jobs * self.max_pending_per_worker
+                pending: Dict[Any, Any] = {}
+                waiting: List[Any] = []
+                active_devices: set[str] = set()
+                exhausted = False
+                with cancelling_pool(concurrent.futures.ProcessPoolExecutor(max_workers=self.n_jobs)) as pool:
+                    while pending or waiting or not exhausted:
+                        while not exhausted and len(pending) + len(waiting) < limit:
+                            try:
+                                unit = next_unit()
+                            except StopIteration:
+                                exhausted = True
+                                break
+                            waiting.append(unit)
+                        for unit in list(waiting):
+                            device = unit[0][3]
+                            if device is not None and device in active_devices:
+                                continue
+                            future = pool.submit(cancellable_worker_batch, [item[1] for item in unit])
+                            pending[future] = unit
+                            waiting.remove(unit)
+                            if device is not None:
+                                active_devices.add(device)
+                        if not pending:
+                            continue
+                        done, _ = concurrent.futures.wait(pending, return_when=concurrent.futures.FIRST_COMPLETED)
+                        for future in done:
+                            unit = pending.pop(future)
+                            device = unit[0][3]
+                            if device is not None:
+                                active_devices.remove(device)
+                            try:
+                                raw_results = future.result()
+                            except Exception as exc:
+                                raw_results = [asdict(DockResult(**{k: item[1][k] for k in ("job_id", "receptor_id", "engine_name", "ligand_id", "out_path", "log_path")},
+                                                        success=False, error=str(exc), traceback=traceback.format_exc())) for item in unit]
+                            record_unit(unit, raw_results)
+            return [result for result in results if result is not None] if self.ordered else completed
+        finally:
+            if journal is not None:
+                journal.close()
+            if bar is not None:
+                bar.close()
+            if self.manifest_path:
+                atomic_json(self.manifest_path, {"schema": 1, "cpu_allocation": allocation,
+                            "declaration_complete": finite_input,
+                            "execution_finalized": True,
+                            "workers": self.n_jobs, "max_pending": self.n_jobs * self.max_pending_per_worker,
+                            "gpu_batch_size": self.gpu_batch_size,
+                            "elapsed_before_manifest_write": time.monotonic() - started,
+                            "tasks": manifest + declared_manifest[len(manifest):]})
 
     def run(
         self,
@@ -949,7 +1303,8 @@ class BatchDock:
 
     @classmethod
     def from_config(
-        cls, config: Union[str, Dict[str, Any], BatchConfig]
+        cls, config: Union[str, Dict[str, Any], BatchConfig], *,
+        execution_options: Optional[Dict[str, Any]] = None,
     ) -> "BatchDock":
         """
         Build a :class:`BatchDock` instance from a batch configuration.
@@ -958,6 +1313,11 @@ class BatchDock:
             Batch configuration represented as a :class:`BatchConfig`, mapping,
             or configuration file path.
         :type config: Union[str, Dict[str, Any], BatchConfig]
+
+        :param execution_options:
+            Optional scheduler settings. To prioritize CPU tasks, set
+            ``ordered=True`` and give ``estimated_costs`` keyed by the job IDs
+            that task creation declares.
 
         :returns:
             Configured batch orchestrator.
@@ -978,20 +1338,37 @@ class BatchDock:
                 else BatchConfig.from_file(config)
             )
         )
+        options = dict(execution_options or {})
+        allowed = {
+            "cpu_budget", "max_pending_per_worker", "checkpoint_path", "resume",
+            "manifest_path", "ordered", "gpu_batch_size", "timeout", "estimated_costs",
+        }
+        if set(options) - allowed:
+            raise ValueError(f"Unsupported docking execution options: {sorted(set(options) - allowed)}")
+        for key in ("resume", "ordered"):
+            if key in options and not isinstance(options[key], bool):
+                raise TypeError(f"{key} must be a boolean")
+        timeout = options.pop("timeout", cfg.timeout)
+        if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+                                    or not math.isfinite(timeout) or timeout <= 0):
+            raise ValueError("timeout must be finite and positive, or None")
         inst = cls(
             engine=cfg.engine or "vina",
             n_jobs=cfg.n_jobs,
             progress=cfg.progress,
             default_retries=cfg.default_retries,
-            timeout=cfg.timeout,
+            timeout=timeout,
             tmp_root=cfg.tmp_root,
+            **options,
         )
         inst._config = cfg
         return inst
 
     @classmethod
     def run_from_config(
-        cls, config: Union[str, Dict[str, Any], BatchConfig]
+        cls, config: Union[str, Dict[str, Any], BatchConfig], *,
+        reuse_cache_dir: Optional[PathLike] = None, vina_reuse_maps: bool = False,
+        execution_options: Optional[Dict[str, Any]] = None,
     ) -> List[DockResult]:
         """
         Execute a full batch directly from configuration.
@@ -1004,6 +1381,9 @@ class BatchDock:
             Batch configuration represented as a :class:`BatchConfig`, mapping,
             or configuration file path.
         :type config: Union[str, Dict[str, Any], BatchConfig]
+
+        :param execution_options:
+            Scheduler settings passed to :meth:`from_config`.
 
         :returns:
             List of docking results.
@@ -1024,7 +1404,9 @@ class BatchDock:
                 else BatchConfig.from_file(config)
             )
         )
-        inst = cls.from_config(cfg)
+        inst = cls.from_config(cfg, execution_options=execution_options)
+        inst.reuse_cache_dir = str(Path(reuse_cache_dir).resolve()) if reuse_cache_dir else None
+        inst.vina_reuse_maps = bool(vina_reuse_maps)
 
         if cfg.receptors:
             return inst.run_receptors(

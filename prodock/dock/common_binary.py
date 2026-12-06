@@ -4,6 +4,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, cast
@@ -737,7 +738,23 @@ class BaseBinaryEngine(DockBackend):
         _ensure_parent(self._log)
 
         self._last_called = " ".join(shlex.quote(x) for x in cmd)
-        subprocess.run(cmd, check=True, timeout=self._timeout)
+        process = subprocess.Popen(cmd, start_new_session=(os.name == "posix"))
+        try:
+            returncode = process.wait(timeout=self._timeout)
+        except BaseException:
+            # A timed-out wrapper may have launched children. Kill the whole
+            # session before publishing/cleaning attempt artifacts.
+            if os.name == "posix":
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            else:  # pragma: no cover - supported runtime is POSIX
+                process.kill()
+            process.wait()
+            raise
+        if returncode:
+            raise subprocess.CalledProcessError(returncode, cmd)
         return self
 
     @property

@@ -81,6 +81,30 @@ from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Seque
 import gc
 import logging
 import traceback
+from threading import RLock
+
+_PICKLE_LOCK = RLock()
+
+def _run_from_iterable_preserving_coordinates(fingerprint, *args, **kwargs):
+    """Preserve double coordinates across ProLIF process-pool transport.
+
+    ProLIF 2.2 sets RDKit pickle flags on pool entry. Include CoordsAsDouble
+    in that handler as well as the current flags, then restore both even on
+    error. The lock serializes these process-global settings across our calls.
+    """
+    from rdkit import Chem
+    from prolif.pickling import PICKLE_HANDLER
+    with _PICKLE_LOCK:
+        original_options = PICKLE_HANDLER.pickle_options
+        original_default = Chem.GetDefaultPickleProperties()
+        double = int(Chem.PropertyPickleOptions.CoordsAsDouble)
+        try:
+            PICKLE_HANDLER.pickle_options = int(original_options) | double
+            Chem.SetDefaultPickleProperties(int(original_default) | int(original_options) | double)
+            return fingerprint.run_from_iterable(*args, **kwargs)
+        finally:
+            PICKLE_HANDLER.pickle_options = original_options
+            Chem.SetDefaultPickleProperties(original_default)
 
 import pandas as pd
 
@@ -269,7 +293,8 @@ class InteractionProfiler:
             kwargs["parameters"] = dict(self.parameters)
         if self.receptor_use_segid is not None:
             kwargs["use_segid"] = self.receptor_use_segid
-        return plf.Fingerprint(**kwargs)
+        from .parallel import TransportSafeFingerprint
+        return TransportSafeFingerprint(**kwargs)
 
     def available_interactions(
         self, show_hidden: bool = False, show_bridged: bool = False
@@ -402,7 +427,7 @@ class InteractionProfiler:
                 self.vicinity_cutoff,
             )
 
-            fingerprint.run_from_iterable(
+            _run_from_iterable_preserving_coordinates(fingerprint,
                 prolif_molecules,
                 protein_molecule,
                 residues=residues,
@@ -648,15 +673,40 @@ class InteractionProfiler:
                 receptor_paths[receptor_key],
             )
 
-            protein_molecule = load_receptor_molecule(
-                receptor_paths[receptor_key],
-                selection=self.receptor_selection,
-                use_segid=self.receptor_use_segid,
-                guess_bonds=self.receptor_guess_bonds,
-                vdwradii=self.receptor_vdwradii,
-                suppress_mdanalysis_warnings=self.suppress_mdanalysis_warnings,
-                suppress_mdanalysis_info_logs=self.suppress_mdanalysis_info_logs,
-            )
+            try:
+                protein_molecule = load_receptor_molecule(
+                    receptor_paths[receptor_key],
+                    selection=self.receptor_selection,
+                    use_segid=self.receptor_use_segid,
+                    guess_bonds=self.receptor_guess_bonds,
+                    vdwradii=self.receptor_vdwradii,
+                    suppress_mdanalysis_warnings=self.suppress_mdanalysis_warnings,
+                    suppress_mdanalysis_info_logs=self.suppress_mdanalysis_info_logs,
+                )
+            except Exception as exc:
+                if fail_fast:
+                    raise InteractionProcessingError(
+                        f"Receptor conversion failed for {receptor_value!r}: {exc}"
+                    ) from exc
+                pose_ids = receptor_df["pose_id"].astype(str).tolist()
+                errors.append({receptor_col: receptor_value, "batch_pose_ids": pose_ids,
+                    "stage": "receptor_conversion", "message": str(exc),
+                    "error_type": type(exc).__name__, "traceback": traceback.format_exc()})
+                # Failure is unknown, including for zero-contact queries and caches.
+                failed = receptor_df.copy()
+                failed["profiling_status"] = "failed"
+                failed["profiling_error"] = str(exc)
+                merged_blocks.append(failed)
+                for blocks, columns in ((interaction_blocks, ("interaction_events", "interaction_events_json")),
+                                        (summary_blocks, ("interaction_compact", "interaction_compact_json",
+                                                          "interaction_detail", "interaction_detail_json"))):
+                    frame = pd.DataFrame({"pose_id": pose_ids,
+                        "_pose_order": receptor_df["_pose_order"].tolist(),
+                        "has_interactions": [None] * len(pose_ids)})
+                    for column in columns:
+                        frame[column] = None
+                    blocks.append(frame)
+                continue
 
             receptor_df = receptor_df.reset_index(drop=True)
             for chunk_df in _iter_dataframe_chunks(
@@ -716,7 +766,7 @@ class InteractionProfiler:
                             effective_n_jobs,
                         )
 
-                        fingerprint.run_from_iterable(
+                        _run_from_iterable_preserving_coordinates(fingerprint,
                             prolif_molecules,
                             protein_molecule,
                             residues=residues,

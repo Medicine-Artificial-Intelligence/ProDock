@@ -100,9 +100,15 @@ Loading from a pandas DataFrame::
 from __future__ import annotations
 
 import csv
+import json
+import hashlib
+import shutil
 import logging
 import re
 import tempfile
+import os
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor, wait, FIRST_COMPLETED
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Union
 
@@ -213,6 +219,46 @@ def _sanitize_filename(name: str, max_len: int = 120) -> str:
     if len(cleaned) > max_len:
         cleaned = cleaned[:max_len].rstrip("_")
     return cleaned or "molecule"
+
+
+def _worker_initialize():
+    # One chemistry thread per worker; prevent nested BLAS/OpenMP oversubscription.
+    for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+        os.environ[name] = "1"
+    try:
+        from threadpoolctl import threadpool_limits
+        threadpool_limits(limits=1)
+    except ImportError:
+        pass
+
+
+def _process_record_task(config, record):
+    processor = LigandPrep(output_dir=None)
+    processor.__dict__.update(config)
+    processor._records = [record]
+    processor._conformer_n_jobs = 1
+    processor._process_one(record)
+    return record
+
+
+def _record_preparation_failure(record, error):
+    """Keep a typed diagnosis bound to the original input and producer sources."""
+    from .errors import preparation_failure
+    diagnosis = preparation_failure(error)
+    diagnosis["input_binding"] = {
+        "index": record.get("index"), "name": record.get("name"),
+        "smiles_sha256": hashlib.sha256(str(record.get("smiles", "")).encode()).hexdigest(),
+        "lineage": record.get("lineage"),
+    }
+    try:
+        directory = Path(__file__).resolve().parent
+        diagnosis["source_sha256"] = {name: hashlib.sha256((directory/name).read_bytes()).hexdigest()
+                                      for name in ("prep.py", "errors.py", "audited.py", "policy.py")}
+    except OSError as source_error:
+        diagnosis["source_binding_error"] = repr(source_error)
+        diagnosis["failure_class"] = "infrastructure_or_unclassified"
+    record["failure_diagnosis"] = diagnosis
+    record["failure_class"] = diagnosis["failure_class"]
 
 
 class LigandPrep:
@@ -331,6 +377,7 @@ class LigandPrep:
         smiles_key: str = "smiles",
         name_key: str = "name",
         index_pad: int = 4,
+        reuse_cache_dir: Optional[Union[str, Path]] = None,
     ) -> None:
         """
         Initialize a :class:`LigandPrep` instance.
@@ -379,6 +426,16 @@ class LigandPrep:
                 index_pad=4,
             )
         """
+        self._preparation_workers = 1
+        self._embedding_workers = 1
+        self._publication_policy = "auto"
+        self._max_pending = None
+        self._executor = None
+        self._engine = "vina"
+        self._state_options = None
+        self._parent_override = None
+        self._override_reason = None
+        self.reuse_cache_dir = reuse_cache_dir
         self.output_dir: Optional[Path] = (
             Path(output_dir) if output_dir is not None else None
         )
@@ -403,9 +460,161 @@ class LigandPrep:
         self._converter_backend: Optional[str] = "meeko"
         self._keep_intermediate: bool = False
 
+        self._preparation_profile = "robust"
+        self._fragment_policy = "known_salts"
         self._records: List[Dict[str, Any]] = []
 
     # ----------------------------- configuration ----------------------------- #
+    def set_publication_policy(self, policy="auto"):
+        """Choose strict atomic directory publication or reported compatible mode."""
+        if policy not in {"auto", "strict"}:
+            raise ValueError("Publication policy must be auto or strict")
+        self._publication_policy = policy
+        return self
+
+    def set_preparation_workers(self, workers=1, *, max_pending=None):
+        """Bound persistent process workers (default one), preserving input order.
+
+        Workers are reused until ``close()`` or this setting changes. Callers can
+        use the instance as a context manager to release them deterministically.
+        Parallel mode reserves duplicate filename suffixes for every input,
+        including failed inputs. The default serial mode retains legacy naming,
+        where a failed input does not consume a suffix. Immutable source/state
+        IDs are independent of either filename policy.
+        """
+        if type(workers) is not int or workers < 1:
+            raise ValueError("workers must be a positive integer")
+        if max_pending is not None and (type(max_pending) is not int or max_pending < workers):
+            raise ValueError("max_pending must be at least workers")
+        allocation = os.environ.get("SLURM_CPUS_PER_TASK")
+        available = int(allocation) if allocation else (len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count())
+        if available and workers * self._embedding_workers > available:
+            raise ValueError("workers exceeds the allocated CPU count")
+        self.close()
+        self._preparation_workers = workers
+        self._max_pending = max_pending or 2 * workers
+        return self
+
+    def set_embedding_workers(self, workers=1):
+        """Opt in to two ordered fallback embeddings; default stays serial.
+
+        Reserve workers per molecule so preparation processes cannot oversubscribe
+        the allocation. Both speculative attempts finish before returning.
+        """
+        if type(workers) is not int or workers not in (1, 2):
+            raise ValueError("embedding workers must be 1 or 2")
+        allocation = os.environ.get("SLURM_CPUS_PER_TASK")
+        available = int(allocation) if allocation else (len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count())
+        if available and workers * self._preparation_workers > available:
+            raise ValueError("preparation workers times embedding workers exceeds allocation")
+        self.close()
+        self._embedding_workers = workers
+        return self
+
+    def set_state_policy(self, policy="input", *, ph=None, ph_min=None,
+                         ph_max=None, max_states=4, precision=1.0):
+        """Opt into bounded protonation; input chemistry remains the default.
+
+        The Dimorphite policy expands each original row into up to four state
+        rows, retaining original/parent/state/conformer identifiers in metadata.
+        Reload inputs before changing the policy of already processed records;
+        existing state rows must never be silently reused under a new policy.
+        """
+        from .states import StateOptions
+        if ph is not None:
+            if ph_min is not None or ph_max is not None:
+                raise ValueError("Specify ph or ph_min/ph_max, not both")
+            ph_min = ph_max = ph
+        options = StateOptions(policy, ph_min, ph_max, max_states, precision)
+        previous = self._state_options or StateOptions()
+        if options != previous and any(r.get("state_generation") is not None for r in self._records):
+            raise ValueError("Reload original inputs before changing a processed chemical-state policy")
+        self._state_options = options
+        return self
+
+    def _expand_state_records(self, selected):
+        from .policy import select_parent
+        from .states import generate_states
+        expanded = []
+        for rec in selected:
+            if rec.get("state_generation") is not None:
+                expanded.append(rec)
+                continue
+            try:
+                parsed = Chem.MolFromSmiles(rec["smiles"])
+                if parsed is None:
+                    from .errors import PreparationError
+                    raise PreparationError("Invalid SMILES", failure_class="chemical_rejection",
+                                           reason_code="invalid_input_graph", stage="input_parsing")
+                parent, selection = select_parent(parsed, self._fragment_policy,
+                    parent_override=rec.get("parent_override") or self._parent_override,
+                    override_reason=rec.get("override_reason") or self._override_reason)
+                states, report = generate_states(parent, rec["smiles"], options=self._state_options,
+                                                  original_id=rec.get("name") or rec["index"], original_index=rec["index"])
+                for state in states:
+                    row = dict(rec)
+                    row.update(_state_parent=state["molecule"], fragment_selection=selection,
+                               lineage=state["lineage"], state_generation=report)
+                    row["name"] = (rec["name"] or str(rec["index"]).zfill(self.index_pad)) + ".state" + str(state["lineage"]["state_index"]).zfill(2)
+                    expanded.append(row)
+            except Exception as exc:
+                _record_preparation_failure(rec, exc)
+                rec.update(status="failed", error=f"{type(exc).__name__}: {exc}",
+                           state_generation={"policy": self._state_options.policy,"error":str(exc)})
+                expanded.append(rec)
+        return expanded
+
+    def set_engine(self, engine="vina"):
+        """Record readiness for an engine without changing the input chemistry."""
+        self._engine = engine
+        return self
+
+    def set_parent_override(self, smiles=None, *, reason=None):
+        """Select an exact original whole fragment; a reason is mandatory."""
+        if smiles is not None and (not isinstance(reason, str) or not reason.strip()):
+            raise ValueError("An explicit parent override requires a reason")
+        if (smiles, reason) != (self._parent_override, self._override_reason) and any(
+                r.get("state_generation", {}).get("policy") == "dimorphite" for r in self._records):
+            raise ValueError("Reload original inputs before changing parent selection after state expansion")
+        self._parent_override, self._override_reason = smiles, reason
+        return self
+
+    def close(self):
+        if self._executor is not None:
+            self._executor.shutdown(wait=True)
+            self._executor = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+    def set_preparation_profile(self, profile: str) -> "LigandPrep":
+        """Use robust audited preparation for standard settings, or the legacy path.
+
+        Custom force fields/embedding settings continue to use the existing
+        configurable pipeline. The robust path saves preparation provenance.
+        """
+        if profile not in {"robust", "legacy"}:
+            raise ValueError("preparation profile must be robust or legacy")
+        self._preparation_profile = profile
+        return self
+
+    def set_fragment_policy(self, policy: str) -> "LigandPrep":
+        """Choose conservative known-salt removal (default), or strict rejection.
+
+        Removed whole fragments are recorded in each result; formal charges and
+        protonation states of the selected parent are not changed.
+        """
+        if policy not in {"known_salts", "strict"}:
+            raise ValueError("fragment policy must be known_salts or strict")
+        if policy != self._fragment_policy and any(
+                r.get("state_generation", {}).get("policy") == "dimorphite" for r in self._records):
+            raise ValueError("Reload original inputs before changing fragment policy after state expansion")
+        self._fragment_policy = policy
+        return self
+
     def set_options(
         self,
         embed3d: Optional[bool] = None,
@@ -759,6 +968,8 @@ class LigandPrep:
                 )
             )
         """
+        smiles = list(smiles)
+        names = list(names) if names is not None else None
         if names is not None and len(names) != len(smiles):
             raise ValueError("names (if provided) must match smiles length")
 
@@ -892,6 +1103,8 @@ class LigandPrep:
                     "status": "pending",
                     "error": None,
                     "molblock": None,
+                    "parent_override": row.get("parent_override"),
+                    "override_reason": row.get("override_reason"),
                 }
             )
 
@@ -1077,13 +1290,13 @@ class LigandPrep:
         candidate = out_dir / f"{base}.{ext}"
         used = {Path(r["out_path"]).name for r in self._records if r.get("out_path")}
 
-        if not candidate.exists() and f"{base}.{ext}" not in used:
+        if not candidate.exists() and not (out_dir / f"{base}.preparation").exists() and f"{base}.{ext}" not in used:
             return base
 
         suffix = 1
         while True:
             new_base = f"{base}_{suffix}"
-            if (not (out_dir / f"{new_base}.{ext}").exists()) and (
+            if (not (out_dir / f"{new_base}.{ext}").exists()) and not (out_dir / f"{new_base}.preparation").exists() and (
                 f"{new_base}.{ext}" not in used
             ):
                 return new_base
@@ -1205,8 +1418,75 @@ class LigandPrep:
             return self
 
         stop_idx = stop if stop is not None else len(self._records)
-        for rec in self._records[start:stop_idx]:
-            self._process_one(rec)
+        selected = self._records[start:stop_idx]
+        if self._state_options is not None and self._state_options.policy != "input":
+            selected = self._expand_state_records(selected)
+            self._records[start:stop_idx] = selected
+        selected = [rec for rec in selected if not (rec.get("state_generation", {}).get("error"))]
+        # Private orchestration hook: the normal preparation API and recipe are
+        # unchanged. A pipeline coordinator reserves names and owns the same
+        # native worker function alongside docking work under one CPU budget.
+        dispatcher = getattr(self, "_processing_dispatch", None)
+        if dispatcher is not None:
+            dispatcher.reserve(self, selected)
+            dispatcher(self, selected)
+            for rec in selected:
+                rec.pop("_reserved_base", None)
+                rec.pop("_state_parent", None)
+            return self
+        # Reserve filenames before dispatch, so completion order cannot rename files.
+        target_ext = self._EXT_MAP[self._output_format]
+        reserved = {Path(r["out_path"]).name for r in self._records if r.get("out_path")}
+        for rec in selected:
+            raw = _sanitize_filename(rec["name"]) if rec["name"] else str(rec["index"]).zfill(self.index_pad)
+            base, suffix = raw, 0
+            while (f"{base}.{target_ext}" in reserved or
+                   (self.output_dir is not None and
+                    ((self.output_dir / f"{base}.{target_ext}").exists() or
+                     (self.output_dir / f"{base}.preparation").exists()))):
+                suffix += 1
+                base = f"{raw}_{suffix}"
+            if self._preparation_workers > 1:
+                rec["_reserved_base"] = base
+                reserved.add(f"{base}.{target_ext}")
+            rec["execution"] = {"workers": self._preparation_workers,
+                "filename_policy": "deterministic_input_reservation" if self._preparation_workers > 1 else "legacy_serial",
+                "chemistry_threads_per_worker": 1}
+        if self._preparation_workers == 1:
+            for rec in selected:
+                self._process_one(rec)
+        else:
+            if self._executor is None:
+                self._executor = ProcessPoolExecutor(max_workers=self._preparation_workers,
+                    mp_context=multiprocessing.get_context("spawn"), initializer=_worker_initialize)
+            config = {k:v for k,v in self.__dict__.items()
+                      if k not in {"_records", "_executor"}}
+            # A deterministic syntax-cost estimate needs no second chemistry parse.
+            ordered = sorted(selected, key=lambda r: (-len(r["smiles"]), r["index"]))
+            iterator = iter(ordered)
+            pending = {}
+            def submit_one():
+                rec = next(iterator, None)
+                if rec is None:
+                    return False
+                pending[self._executor.submit(_process_record_task, config, dict(rec))] = rec
+                return True
+            for _ in range(min(len(ordered), self._max_pending or 2*self._preparation_workers)):
+                submit_one()
+            while pending:
+                done, _ = wait(pending, return_when=FIRST_COMPLETED)
+                for future in done:
+                    rec = pending.pop(future)
+                    try:
+                        rec.update(future.result())
+                    except Exception as exc:
+                        _record_preparation_failure(rec, exc)
+                        rec.update(status="failed", error=f"{type(exc).__name__}: {exc}",
+                                   out_path=None, molblock=None)
+                    submit_one()
+        for rec in selected:
+            rec.pop("_reserved_base", None)
+            rec.pop("_state_parent", None)
         return self
 
     def _process_one(self, rec: Dict[str, Any]) -> None:
@@ -1233,6 +1513,8 @@ class LigandPrep:
             proc._process_one(record)
             print(record["status"])
         """
+        for key in ("preparation", "diagnostics", "engine_readiness", "failure_diagnosis", "failure_class", "output_publication"):
+            rec.pop(key, None)
         idx = int(rec["index"])
         smi = str(rec["smiles"])
         name = str(rec.get("name", "") or "")
@@ -1240,11 +1522,8 @@ class LigandPrep:
 
         target_ext = self._EXT_MAP[self._output_format]
         raw_base = _sanitize_filename(name) if name else index_str
-        base = (
-            self._make_unique_base(raw_base, target_ext)
-            if self.output_dir
-            else raw_base
-        )
+        base = rec.get("_reserved_base") or (
+            self._make_unique_base(raw_base, target_ext) if self.output_dir else raw_base)
 
         final_out: Optional[Path] = (
             self.output_dir / f"{base}.{target_ext}"
@@ -1253,8 +1532,71 @@ class LigandPrep:
         )
 
         try:
-            # Build MolBlock
-            if (self._embed3d or self._optimize) and _HAS_CONFORMER:
+            from .policy import select_parent
+            if "_state_parent" in rec:
+                parent = rec.pop("_state_parent")
+                selection = rec["fragment_selection"]
+            elif "lineage" in rec and rec.get("state_generation", {}).get("policy") == "dimorphite":
+                parent = Chem.MolFromSmiles(rec["lineage"]["state_smiles"])
+                selection = rec["fragment_selection"]
+            else:
+                parsed = Chem.MolFromSmiles(smi)
+                if parsed is None:
+                    from .errors import PreparationError
+                    raise PreparationError("Invalid SMILES", failure_class="chemical_rejection",
+                                           reason_code="invalid_input_graph", stage="input_parsing")
+                parent, selection = select_parent(parsed, self._fragment_policy,
+                    parent_override=rec.get("parent_override") or self._parent_override,
+                    override_reason=rec.get("override_reason") or self._override_reason)
+                from .states import generate_states
+                states, state_report = generate_states(parent, smi, original_id=name or idx, original_index=idx)
+                rec["lineage"] = states[0]["lineage"]
+                rec["state_generation"] = state_report
+            rec["fragment_selection"] = selection
+            smi = Chem.MolToSmiles(parent, isomericSmiles=True)
+            lineage = {**rec["lineage"], "state_generation": rec["state_generation"]}
+            # Standard public preparation shares the audited recovery path;
+            # custom algorithm/force-field settings retain their explicit route.
+            use_audited = (self._preparation_profile == "robust" and self._embed3d
+                           and self._optimize and self._add_hs
+                           and self._embed_algorithm == "ETKDGv3"
+                           and self._opt_method.upper() == "MMFF94")
+            if use_audited:
+                from .audited import prepare_ligand_result, write_prepared_ligand
+                from prodock.reuse import atomic_copy_exclusive as atomic_copy
+                format_options = {"output_format": "sdf"} if target_ext == "sdf" else {}
+                if self.reuse_cache_dir:
+                    from .reuse import prepare_cached_result
+                    result, prepared = prepare_cached_result(
+                        str(rec["smiles"]), cache_dir=self.reuse_cache_dir,
+                        output_dir=self.output_dir / f"{base}.preparation" if self.output_dir else None,
+                        publication_policy=self._publication_policy,
+                        name=name or base, seed=self._conformer_seed, max_iterations=self._opt_max_iters,
+                        fragment_policy=self._fragment_policy, engine=self._engine,
+                        parent_mol=parent, fragment_info=selection, lineage=lineage,
+                        embedding_workers=self._embedding_workers, **format_options)
+                else:
+                    result = prepare_ligand_result(str(rec["smiles"]), name=name or base,
+                        seed=self._conformer_seed, max_iterations=self._opt_max_iters,
+                        fragment_policy=self._fragment_policy, engine=self._engine,
+                        parent_mol=parent, fragment_info=selection, lineage=lineage,
+                        embedding_workers=self._embedding_workers, **format_options)
+                    prepared = (write_prepared_ligand(result, self.output_dir / f"{base}.preparation", publication_policy=self._publication_policy)
+                                if self.output_dir else {**result.metadata, "artifacts_retained": False})
+                molecule = result.molecule
+                mb = Chem.MolToMolBlock(molecule)
+                rec["preparation"] = prepared
+                rec["engine_readiness"] = prepared["engine_readiness"]
+                direct_artifact = None
+                if target_ext == "sdf":
+                    direct_artifact = "generated.sdf"
+                elif target_ext == "pdbqt" and self._converter_backend == "meeko":
+                    direct_artifact = "ligand.pdbqt"
+                if self.output_dir and direct_artifact:
+                    rec["output_publication"] = atomic_copy(prepared["paths"][direct_artifact], final_out)
+                    rec.update(molblock=mb, out_path=final_out, status="ok", error=None)
+                    return
+            elif (self._embed3d or self._optimize) and _HAS_CONFORMER:
                 cm = Conformer(seed=self._conformer_seed)
                 cm.load_smiles([smi])
                 cm.embed_all(
@@ -1289,23 +1631,17 @@ class LigandPrep:
             if Chem is None:
                 raise RuntimeError("RDKit required to write SDF intermediates.")
 
-            if target_ext == "sdf":
-                sdf_path = final_out
-            else:
-                tmp = tempfile.NamedTemporaryFile(
-                    prefix=f"{base}_",
-                    suffix=".sdf",
-                    dir=self.output_dir,
-                    delete=False,
-                )
-                sdf_path = Path(tmp.name)
-                tmp.close()
-
-            mol = Chem.MolFromMolBlock(
-                mb,
-                sanitize=False,
-                removeHs=(not self._add_hs),
+            tmp = tempfile.NamedTemporaryFile(
+                prefix=f"{base}_",
+                suffix=".sdf",
+                dir=self.output_dir,
+                delete=False,
             )
+            sdf_path = Path(tmp.name)
+            tmp.close()
+
+            mol = molecule if use_audited else Chem.MolFromMolBlock(
+                mb, sanitize=False, removeHs=(not self._add_hs))
             if mol is None:
                 raise RuntimeError(
                     "Failed to parse MolBlock into RDKit Mol for writing."
@@ -1322,13 +1658,20 @@ class LigandPrep:
             writer.close()
 
             if target_ext == "sdf":
-                rec["out_path"] = sdf_path
+                from prodock.reuse import atomic_copy_exclusive as atomic_copy
+                rec["output_publication"] = atomic_copy(sdf_path, final_out)
+                sdf_path.unlink()
+                rec["out_path"] = final_out
                 rec["status"] = "ok"
                 rec["error"] = None
                 logger.info("Record %d (%s) -> %s", idx, name or smi, str(sdf_path))
                 return
 
-            self._convert_intermediate_sdf(sdf_path, final_out)
+            from prodock.reuse import atomic_copy_exclusive as atomic_copy
+            with tempfile.TemporaryDirectory(prefix=".convert-", dir=self.output_dir) as temporary:
+                staged = Path(temporary) / final_out.name
+                self._convert_intermediate_sdf(sdf_path, staged)
+                rec["output_publication"] = atomic_copy(staged, final_out)
 
             if (
                 not self._keep_intermediate
@@ -1346,6 +1689,10 @@ class LigandPrep:
             logger.info("Record %d (%s) -> %s", idx, name or smi, str(final_out))
 
         except Exception as exc:
+            _record_preparation_failure(rec, exc)
+            if hasattr(exc, "diagnostics"):
+                rec["diagnostics"] = exc.diagnostics
+                rec["engine_readiness"] = exc.diagnostics.get("engine_readiness")
             rec["out_path"] = None
             rec["molblock"] = None
             rec["status"] = "failed"
@@ -1399,6 +1746,15 @@ class LigandPrep:
                     "out_path": str(r["out_path"]) if r["out_path"] else "",
                     "status": r.get("status", ""),
                     "error": r.get("error", ""),
+                    "failure_class": r.get("failure_class", ""),
+                    "failure_diagnosis": json.dumps(r.get("failure_diagnosis", {}), sort_keys=True),
+                    "fragment_selection": json.dumps(r.get("fragment_selection", {}), sort_keys=True),
+                    "preparation": json.dumps(r.get("preparation", {}), sort_keys=True),
+                    "engine_readiness": json.dumps(r.get("engine_readiness", {}), sort_keys=True),
+                    "diagnostics": json.dumps(r.get("diagnostics", {}), sort_keys=True),
+                    "lineage": json.dumps(r.get("lineage", {}), sort_keys=True),
+                    "execution": json.dumps(r.get("execution", {}), sort_keys=True),
+                    "state_generation": json.dumps(r.get("state_generation", {}), sort_keys=True),
                 }
             )
 
@@ -1435,6 +1791,78 @@ class LigandPrep:
             print(proc.records)
         """
         return list(self._records)
+
+    def select_engine_inputs(self, engine=None):
+        """Return ready file paths and an explicit ledger for every input.
+
+        Generated artifacts remain available through ``output_paths``. Consumers
+        should pass only this selection to an engine, and persist its ledger so
+        unsupported, failed and unassessed records stay in the denominator.
+        Readiness describes the actual prepared format and available backend policy.
+        """
+        from .audited import engine_readiness_for_elements
+        chosen_engine = self._engine if engine is None else engine
+        paths, ledger = [], []
+        counts = {}
+        for record in self._records:
+            metadata = record.get("preparation", {})
+            publication_error = None
+            if metadata.get("publication"):
+                from prodock.reuse import verify_publication
+                try:
+                    completion = metadata["publication"]["manifest"]
+                    verify_publication(Path(completion["path"]).parent,
+                                       expected_manifest_sha256=completion["sha256"])
+                except (OSError, ValueError, KeyError, TypeError) as error:
+                    publication_error = repr(error)
+            if record.get("output_publication"):
+                from prodock.reuse import file_hash
+                try:
+                    published = record["output_publication"]
+                    if (Path(published["path"]).absolute() != Path(record["out_path"]).absolute()
+                        or published.get("mode") != "atomic_exclusive_file" or published.get("independent_copy") is not True
+                        or file_hash(published["path"]) != published["sha256"]):
+                        raise ValueError("Published engine input changed")
+                except (OSError, ValueError, KeyError, TypeError) as error:
+                    publication_error = repr(error)
+            diagnostics = metadata.get("diagnostics", record.get("diagnostics", {}))
+            elements = diagnostics.get("parameter_coverage", {}).get("elements")
+            input_format = metadata.get("output_format", "pdbqt")
+            out_path = record.get("out_path")
+            if out_path and Path(out_path).suffix.lower() == ".sdf":
+                input_format = "sdf"
+                if not elements and not publication_error and record.get("status") == "ok":
+                    # Custom preparation routes do not emit audited element metadata.
+                    try:
+                        supplier = Chem.SDMolSupplier(str(out_path), removeHs=False)
+                        molecule = supplier[0] if len(supplier) == 1 else None
+                        if molecule is None or molecule.GetNumAtoms() == 0:
+                            raise ValueError("Invalid prepared SDF")
+                        elements = {atom.GetSymbol() for atom in molecule.GetAtoms()}
+                    except (OSError, RuntimeError, ValueError) as error:
+                        publication_error = repr(error)
+            readiness = engine_readiness_for_elements(elements, chosen_engine, output_format=input_format)
+            existing = record.get("engine_readiness") or metadata.get("engine_readiness") or {}
+            if (existing.get("engine") == chosen_engine and existing.get("ready") is False
+                    and existing.get("format", "pdbqt") == input_format):
+                readiness = existing
+            if record.get("status") != "ok" or publication_error is not None:
+                status = "failed"
+            elif not record.get("out_path"):
+                status = "no_output"
+            else:
+                status = readiness["status"]
+            if status == "ready":
+                paths.append(Path(record["out_path"]))
+            counts[status] = counts.get(status, 0) + 1
+            ledger.append({"index": record["index"], "name": record.get("name", ""),
+                "source_id": record.get("lineage", {}).get("source_id"),
+                "state_id": record.get("lineage", {}).get("state_id"),
+                "status": status, "readiness": readiness,
+                "out_path": str(record["out_path"]) if record.get("out_path") else None,
+                "error": record.get("error"), "publication_error": publication_error})
+        return {"engine": chosen_engine, "paths": paths, "records": ledger,
+                "counts": counts, "requested": len(self._records)}
 
     @property
     def output_paths(self) -> List[Optional[Path]]:

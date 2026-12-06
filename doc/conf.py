@@ -10,7 +10,7 @@ author = "Tieu-Long Phan"
 try:
     release = _get_version("prodock")
 except PackageNotFoundError:
-    release = "0.5.0"
+    release = "0.6.0"
 
 version = ".".join(release.split(".")[:3])
 

@@ -146,6 +146,44 @@ class ReceptorPrep(ReprMixin):
             return None
         return dict(self._last_simulation_report)
 
+    def prep_preserved(self, input_pdb, output_directory, *, cache_dir=None, **options):
+        """Opt-in preparation fixing observed heavy atoms, with verified cache reuse.
+
+        Returns the full artifact record. This route writes PDB/topology artifacts;
+        use ``prepare_meeko_receptor`` explicitly for template-based PDBQT/JSON.
+        The existing ``prep`` route and its defaults are unchanged.
+        """
+        from .preserved import prepare_preserved_receptor
+        from .reuse import prepare_preserved_cached
+        self._final_artifact = None
+        self._last_simulation_report = None
+        if cache_dir is None:
+            result = prepare_preserved_receptor(input_pdb, output_directory, **options)
+        else:
+            result = prepare_preserved_cached(input_pdb, output_directory, cache_dir=cache_dir, **options)
+        self._last_input_pdb = Path(input_pdb)
+        self._last_output_dir = Path(output_directory)
+        self._last_out_fmt = "pdb"
+        self._final_artifact = Path(result["receptor_pdb"])
+        self._last_simulation_report = result
+        self._used_obabel = False
+        self._minimized_stage = "preserved"
+        self._conversion_backend = None
+        self._conversion_fallback = False
+        self._conversion_error = None
+        return result
+
+    def prep_preserved_repaired(self, input_pdb, output_directory, *, cache_dir=None, **options):
+        """Experimental general added-atom repair with observed heavy atoms fixed.
+
+        Uses the same cached/public preparation path and explicit failure behavior.
+        No residue-specific repairs or silent conversion fallback are selected.
+        """
+        if "repair_added_geometry" in options:
+            raise ValueError("This method always enables general added-atom repair")
+        return self.prep_preserved(input_pdb, output_directory, cache_dir=cache_dir,
+                                   repair_added_geometry=True, **options)
+
     def save_report(self, path: str | Path, *, indent: int = 2) -> Path:
         """
         Save last_simulation_report as JSON.

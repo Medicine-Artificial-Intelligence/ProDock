@@ -56,13 +56,18 @@ Examples
 """
 
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Optional, Sequence, Union
+from typing import Any, Iterable, Iterator, Mapping, Optional, Sequence, Union
 
 import pandas as pd
+from pandas.api.extensions import ExtensionDtype
+from pandas.api.types import is_object_dtype
+from pandas.core.dtypes.cast import maybe_box_native
 from rdkit import Chem
 from rdkit.Chem import rdchem
 
+from ._interaction_views import compact_summary, fingerprint_matrix
 from .query import (
     build_interaction_where_clause,
     build_pose_where_clause,
@@ -81,6 +86,8 @@ from .serialization import (
     parse_residue_id,
     serialize_mol,
 )
+
+from . import _bulk_interactions, _bulk_poses
 
 PathLike = Union[str, Path]
 
@@ -166,6 +173,8 @@ class PoseDatabase:
         self.db_path = Path(db_path)
         self.compress_mol = bool(compress_mol)
         self._active_run_id: Optional[int] = None
+        self._savepoint_counter = 0
+        # Cross-pose optimizations are reserved for a pipeline-owned connection.
         self._conn = sqlite3.connect(str(self.db_path), timeout=timeout)
         self._conn.row_factory = sqlite3.Row
         self._configure_connection()
@@ -184,6 +193,48 @@ class PoseDatabase:
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.execute("PRAGMA journal_mode = WAL")
         self._conn.execute("PRAGMA synchronous = NORMAL")
+
+    @contextmanager
+    def _transaction(self) -> Iterator[None]:
+        """Make a write atomic without committing an enclosing writer.
+
+        SQLite connection context managers do not nest: an inner successful
+        context commits the entire transaction. Savepoints instead compose
+        pose, score and interaction writes, and preserve a caller-owned outer
+        transaction when one already exists.
+        """
+        self._savepoint_counter += 1
+        name = f"prodock_write_{self._savepoint_counter}"
+        self._conn.execute(f"SAVEPOINT {name}")
+        try:
+            yield
+        except BaseException:
+            self._conn.execute(f"ROLLBACK TO SAVEPOINT {name}")
+            self._conn.execute(f"RELEASE SAVEPOINT {name}")
+            raise
+        else:
+            self._conn.execute(f"RELEASE SAVEPOINT {name}")
+
+    @contextmanager
+    def write_transaction(self) -> Iterator["PoseDatabase"]:
+        """Group public writes into one atomic transaction.
+
+        Use one scope per streamed batch to avoid committing poses and their
+        interactions separately. Nested scopes use savepoints; an existing
+        caller transaction remains under the caller's control. Any exception,
+        including interruption, rolls back all writes in this scope.
+
+        This context does not close the database or change SQLite durability
+        settings. Keep batches bounded to limit transaction size and lock time.
+
+        Example::
+
+            with db.write_transaction():
+                db.insert_dataframe(frame, replace=False)
+                db.insert_interactions(events, replace=False)
+        """
+        with self._transaction():
+            yield self
 
     @property
     def connection(self) -> sqlite3.Connection:
@@ -205,6 +256,30 @@ class PoseDatabase:
         :rtype: None
         """
         self._conn.close()
+
+    @classmethod
+    @contextmanager
+    def build_fresh(cls, db_path: PathLike, *, scratch_dir: PathLike) -> Iterator["PoseDatabase"]:
+        """Construct a new database on scratch and publish it on successful exit.
+
+        Use local scratch to avoid network-filesystem writes while importing.
+        Every database connection must be closed before publication; this scope
+        closes its own connection. The closed file is copied, fsynced and
+        SHA-256 verified before exclusive publication at ``db_path``. Existing
+        destinations are rejected, including a file created during the build.
+
+        Queries and writes inside the scope operate on the scratch database.
+        The destination becomes available only after successful context exit.
+        Append/update operations should open the existing database normally.
+        Scratch and destination must both have room for the complete database;
+        the destination filesystem must support hard links.
+        """
+        from ._staging import staged_database_path
+        destination = Path(db_path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with staged_database_path(destination, Path(scratch_dir)) as source:
+            with cls(source) as database:
+                yield database
 
     def __enter__(self) -> "PoseDatabase":
         """
@@ -752,44 +827,78 @@ class PoseDatabase:
                 pose_id="1M17__erlotinib__qvina__pose1",
             )
         """
-        with self._conn:
-            pose_db_id = self._insert_or_update_pose_only(
+        with self._transaction():
+            return self._upsert_pose_unchecked(
                 receptor_id=receptor_id,
                 ligand_id=ligand_id,
                 engine=engine,
                 pose_rank=pose_rank,
+                affinity=affinity,
                 mol=mol,
                 pose_id=pose_id,
                 pose_metadata=pose_metadata,
+                score_data=score_data,
+                score_metadata=score_metadata,
                 receptor_metadata=receptor_metadata,
                 ligand_metadata=ligand_metadata,
                 engine_metadata=engine_metadata,
             )
-            self._conn.execute(
-                """
-                INSERT INTO pose_scores (
-                    pose_db_id,
-                    pose_rank,
-                    affinity,
-                    score_json,
-                    metadata_json
-                )
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(pose_db_id)
-                DO UPDATE SET
-                    pose_rank = excluded.pose_rank,
-                    affinity = excluded.affinity,
-                    score_json = excluded.score_json,
-                    metadata_json = excluded.metadata_json
-                """,
-                (
-                    pose_db_id,
-                    int(pose_rank),
-                    affinity,
-                    json_dumps(score_data),
-                    json_dumps(score_metadata),
-                ),
+
+    def _upsert_pose_unchecked(
+        self,
+        *,
+        receptor_id: str,
+        ligand_id: str,
+        engine: str,
+        pose_rank: int,
+        affinity: Optional[float],
+        mol: rdchem.Mol,
+        pose_id: Optional[str] = None,
+        pose_metadata: Optional[Mapping[str, Any]] = None,
+        score_data: Optional[Mapping[str, Any]] = None,
+        score_metadata: Optional[Mapping[str, Any]] = None,
+        receptor_metadata: Optional[Mapping[str, Any]] = None,
+        ligand_metadata: Optional[Mapping[str, Any]] = None,
+        engine_metadata: Optional[Mapping[str, Any]] = None,
+    ) -> int:
+        """Transaction-free implementation for an enclosing public write."""
+        pose_db_id = self._insert_or_update_pose_only(
+            receptor_id=receptor_id,
+            ligand_id=ligand_id,
+            engine=engine,
+            pose_rank=pose_rank,
+            mol=mol,
+            pose_id=pose_id,
+            pose_metadata=pose_metadata,
+            receptor_metadata=receptor_metadata,
+            ligand_metadata=ligand_metadata,
+            engine_metadata=engine_metadata,
+        )
+        self._conn.execute(
+            """
+            INSERT INTO pose_scores (
+                pose_db_id,
+                pose_rank,
+                affinity,
+                score_json,
+                metadata_json
             )
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(pose_db_id)
+            DO UPDATE SET
+                pose_rank = excluded.pose_rank,
+                affinity = excluded.affinity,
+                score_json = excluded.score_json,
+                metadata_json = excluded.metadata_json
+            """,
+            (
+                pose_db_id,
+                int(pose_rank),
+                affinity,
+                json_dumps(score_data),
+                json_dumps(score_metadata),
+            ),
+        )
         return pose_db_id
 
     def insert_many(
@@ -833,121 +942,130 @@ class PoseDatabase:
             ]
             db.insert_many(rows, replace=True)
         """
-        with self._conn:
-            for row in rows:
-                receptor_id = str(row["receptor_id"])
-                ligand_id = str(row["ligand_id"])
-                engine = str(row["engine"])
-                pose_rank = int(row["pose_rank"])
-                affinity = self._norm_value(row.get("affinity"))
-                mol = row["mol"]
-                pose_id = self._clean_pose_id(row.get("pose_id"))
+        with self._transaction():
+            _bulk_poses.insert_rows(self, rows, replace=replace)
 
-                pose_metadata = self._norm_value(
-                    row.get("pose_metadata") or row.get("metadata")
+    def _insert_many_scalar(
+        self,
+        rows: Iterable[Mapping[str, Any]],
+        *,
+        replace: bool = True,
+    ) -> None:
+        """Transaction-free implementation for an enclosing public write."""
+        for row in rows:
+            receptor_id = str(row["receptor_id"])
+            ligand_id = str(row["ligand_id"])
+            engine = str(row["engine"])
+            pose_rank = int(row["pose_rank"])
+            affinity = self._norm_value(row.get("affinity"))
+            mol = row["mol"]
+            pose_id = self._clean_pose_id(row.get("pose_id"))
+
+            pose_metadata = self._norm_value(
+                row.get("pose_metadata") or row.get("metadata")
+            )
+            score_data = self._norm_value(row.get("score_data"))
+            score_metadata = self._norm_value(row.get("score_metadata"))
+            receptor_metadata = self._norm_value(row.get("receptor_metadata"))
+            ligand_metadata = self._norm_value(row.get("ligand_metadata"))
+            engine_metadata = self._norm_value(row.get("engine_metadata"))
+
+            if replace:
+                self._upsert_pose_unchecked(
+                    receptor_id=receptor_id,
+                    ligand_id=ligand_id,
+                    engine=engine,
+                    pose_rank=pose_rank,
+                    affinity=affinity,
+                    mol=mol,
+                    pose_id=pose_id,
+                    pose_metadata=pose_metadata,
+                    score_data=score_data,
+                    score_metadata=score_metadata,
+                    receptor_metadata=receptor_metadata,
+                    ligand_metadata=ligand_metadata,
+                    engine_metadata=engine_metadata,
                 )
-                score_data = self._norm_value(row.get("score_data"))
-                score_metadata = self._norm_value(row.get("score_metadata"))
-                receptor_metadata = self._norm_value(row.get("receptor_metadata"))
-                ligand_metadata = self._norm_value(row.get("ligand_metadata"))
-                engine_metadata = self._norm_value(row.get("engine_metadata"))
+                continue
 
-                if replace:
-                    self.upsert_pose(
-                        receptor_id=receptor_id,
-                        ligand_id=ligand_id,
-                        engine=engine,
-                        pose_rank=pose_rank,
-                        affinity=affinity,
-                        mol=mol,
-                        pose_id=pose_id,
-                        pose_metadata=pose_metadata,
-                        score_data=score_data,
-                        score_metadata=score_metadata,
-                        receptor_metadata=receptor_metadata,
-                        ligand_metadata=ligand_metadata,
-                        engine_metadata=engine_metadata,
-                    )
-                    continue
+            if pose_rank < 1:
+                raise ValueError("pose_rank must be >= 1")
 
-                if pose_rank < 1:
-                    raise ValueError("pose_rank must be >= 1")
+            self._ensure_reference_row(
+                "receptors",
+                "receptor_id",
+                receptor_id,
+                receptor_metadata,
+                extra_columns=self._receptor_typed_columns(receptor_metadata),
+            )
+            self._ensure_reference_row(
+                "ligands",
+                "ligand_id",
+                ligand_id,
+                ligand_metadata,
+                extra_columns=self._ligand_typed_columns(mol, ligand_metadata),
+            )
+            self._ensure_reference_row(
+                "engines",
+                "engine",
+                engine,
+                engine_metadata,
+            )
 
-                self._ensure_reference_row(
-                    "receptors",
-                    "receptor_id",
+            mol_blob = serialize_mol(
+                mol,
+                compress=self.compress_mol,
+                include_props=True,
+            )
+
+            cur = self._conn.execute(
+                """
+                INSERT INTO poses (
+                    pose_id,
                     receptor_id,
-                    receptor_metadata,
-                    extra_columns=self._receptor_typed_columns(receptor_metadata),
-                )
-                self._ensure_reference_row(
-                    "ligands",
-                    "ligand_id",
                     ligand_id,
-                    ligand_metadata,
-                    extra_columns=self._ligand_typed_columns(mol, ligand_metadata),
-                )
-                self._ensure_reference_row(
-                    "engines",
-                    "engine",
                     engine,
-                    engine_metadata,
+                    pose_rank,
+                    run_id,
+                    mol_blob,
+                    mol_is_compressed,
+                    metadata_json
                 )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    pose_id,
+                    receptor_id,
+                    ligand_id,
+                    engine,
+                    pose_rank,
+                    self._active_run_id,
+                    sqlite3.Binary(mol_blob),
+                    int(self.compress_mol),
+                    json_dumps(pose_metadata),
+                ),
+            )
+            pose_db_id = int(cur.lastrowid)
 
-                mol_blob = serialize_mol(
-                    mol,
-                    compress=self.compress_mol,
-                    include_props=True,
+            self._conn.execute(
+                """
+                INSERT INTO pose_scores (
+                    pose_db_id,
+                    pose_rank,
+                    affinity,
+                    score_json,
+                    metadata_json
                 )
-
-                cur = self._conn.execute(
-                    """
-                    INSERT INTO poses (
-                        pose_id,
-                        receptor_id,
-                        ligand_id,
-                        engine,
-                        pose_rank,
-                        run_id,
-                        mol_blob,
-                        mol_is_compressed,
-                        metadata_json
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        pose_id,
-                        receptor_id,
-                        ligand_id,
-                        engine,
-                        pose_rank,
-                        self._active_run_id,
-                        sqlite3.Binary(mol_blob),
-                        int(self.compress_mol),
-                        json_dumps(pose_metadata),
-                    ),
-                )
-                pose_db_id = int(cur.lastrowid)
-
-                self._conn.execute(
-                    """
-                    INSERT INTO pose_scores (
-                        pose_db_id,
-                        pose_rank,
-                        affinity,
-                        score_json,
-                        metadata_json
-                    )
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (
-                        pose_db_id,
-                        pose_rank,
-                        affinity,
-                        json_dumps(score_data),
-                        json_dumps(score_metadata),
-                    ),
-                )
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    pose_db_id,
+                    pose_rank,
+                    affinity,
+                    json_dumps(score_data),
+                    json_dumps(score_metadata),
+                ),
+            )
 
     def insert_dataframe(
         self,
@@ -1006,34 +1124,37 @@ class PoseDatabase:
         if missing:
             raise ValueError(f"Missing required DataFrame columns: {missing}")
 
-        rows: list[dict[str, Any]] = []
-        for row in df.to_dict(orient="records"):
-            rows.append(
-                {
-                    "pose_id": self._clean_pose_id(row.get("pose_id")),
-                    "receptor_id": str(row["receptor_id"]),
-                    "ligand_id": str(row["ligand_id"]),
-                    "engine": str(row["engine"]),
-                    "pose_rank": int(row["pose_rank"]),
-                    "affinity": self._norm_value(row.get("affinity")),
-                    "mol": row["mol"],
-                    "pose_metadata": self._norm_value(
-                        row.get("pose_metadata") or row.get("metadata")
-                    ),
-                    "score_data": self._norm_value(row.get("score_data")),
-                    "score_metadata": self._norm_value(row.get("score_metadata")),
-                    "receptor_metadata": self._norm_value(row.get("receptor_metadata")),
-                    "ligand_metadata": self._norm_value(row.get("ligand_metadata")),
-                    "engine_metadata": self._norm_value(row.get("engine_metadata")),
-                }
+        # Preserve pandas' established duplicate-column handling on the rare
+        # compatibility path; ordinary frames avoid whole-frame dict copies.
+        if not df.columns.is_unique:
+            rows = df.to_dict(orient="records")
+            trusted = False
+        else:
+            columns = tuple(df.columns)
+            # Match DataFrame.to_dict("records") scalar boxing while keeping
+            # the rows streamed. In particular, object/extension pd.NA cells
+            # become None and NumPy numeric cells become Python SQL scalars.
+            boxed_columns = tuple(
+                columns[index]
+                for index, dtype in enumerate(df.dtypes.values)
+                if is_object_dtype(dtype) or isinstance(dtype, ExtensionDtype)
             )
-        self.insert_many(rows, replace=replace)
 
-        if interactions_by_pose is not None:
-            self.upsert_interaction_payload(
-                interactions_by_pose,
-                replace=replace_interactions,
-            )
+            def dataframe_rows():
+                for values in df.itertuples(index=False, name=None):
+                    row = dict(zip(columns, values))
+                    for column in boxed_columns:
+                        row[column] = maybe_box_native(row[column])
+                    yield row
+
+            rows = dataframe_rows()
+            trusted = True
+        with self._transaction():
+            _bulk_poses.insert_rows(self, rows, replace=replace, trusted=trusted)
+            if interactions_by_pose is not None:
+                self.upsert_interaction_payload(
+                    interactions_by_pose, replace=replace_interactions,
+                )
 
     @classmethod
     def from_dataframe(
@@ -1285,8 +1406,10 @@ class PoseDatabase:
             limit_sql = " LIMIT ?"
             params.append(int(limit))
 
+        # Do not read molecular BLOBs for metadata-only requests.
+        molecule_columns = "p.mol_blob, p.mol_is_compressed," if include_mol else ""
         rows = self._conn.execute(
-            """
+            f"""
             SELECT
                 p.pose_db_id,
                 p.pose_id,
@@ -1297,8 +1420,7 @@ class PoseDatabase:
                 s.affinity,
                 s.score_json,
                 s.metadata_json AS score_metadata_json,
-                p.mol_blob,
-                p.mol_is_compressed,
+                {molecule_columns}
                 p.metadata_json AS pose_metadata_json,
                 p.created_at
             FROM poses AS p
@@ -1762,6 +1884,57 @@ class PoseDatabase:
             New interaction identifier.
         :rtype: int
         """
+        with self._transaction():
+            return self._add_interaction_unchecked(
+                pose_db_id=pose_db_id,
+                pose_id=pose_id,
+                receptor_id=receptor_id,
+                ligand_id=ligand_id,
+                engine=engine,
+                pose_rank=pose_rank,
+                interaction_type=interaction_type,
+                chain_id=chain_id,
+                residue_name=residue_name,
+                residue_number=residue_number,
+                residue_id=residue_id,
+                ligand_residue=ligand_residue,
+                occurrence_index=occurrence_index,
+                ligand_atom_indices=ligand_atom_indices,
+                protein_atom_indices=protein_atom_indices,
+                ligand_parent_atom_indices=ligand_parent_atom_indices,
+                protein_parent_atom_indices=protein_parent_atom_indices,
+                distance=distance,
+                angle=angle,
+                metadata=metadata,
+                replace=replace,
+            )
+
+    def _add_interaction_unchecked(
+        self,
+        *,
+        pose_db_id: Optional[int] = None,
+        pose_id: Optional[str] = None,
+        receptor_id: Optional[str] = None,
+        ligand_id: Optional[str] = None,
+        engine: Optional[str] = None,
+        pose_rank: Optional[int] = None,
+        interaction_type: str,
+        chain_id: Optional[str] = None,
+        residue_name: Optional[str] = None,
+        residue_number: Optional[int] = None,
+        residue_id: Optional[str] = None,
+        ligand_residue: Optional[str] = None,
+        occurrence_index: int = 0,
+        ligand_atom_indices: Optional[Sequence[int]] = None,
+        protein_atom_indices: Optional[Sequence[int]] = None,
+        ligand_parent_atom_indices: Optional[Sequence[int]] = None,
+        protein_parent_atom_indices: Optional[Sequence[int]] = None,
+        distance: Optional[float] = None,
+        angle: Optional[float] = None,
+        metadata: Optional[Mapping[str, Any]] = None,
+        replace: bool = False,
+    ) -> int:
+        """Transaction-free implementation for an enclosing public write."""
         resolved_pose_db_id = self._resolve_pose_db_id(
             pose_db_id=pose_db_id,
             pose_id=pose_id,
@@ -1770,7 +1943,6 @@ class PoseDatabase:
             engine=engine,
             pose_rank=pose_rank,
         )
-
         residue_id = self._norm_value(residue_id)
         if residue_id is not None:
             parsed_name, parsed_number, parsed_chain = parse_residue_id(str(residue_id))
@@ -1781,7 +1953,6 @@ class PoseDatabase:
             chain_id = chain_id or parsed_chain
         else:
             residue_id = compose_residue_id(residue_name, residue_number, chain_id)
-
         sql = """
             INSERT INTO interactions (
                 pose_db_id,
@@ -1804,28 +1975,26 @@ class PoseDatabase:
         """
         if replace:
             sql += self._interaction_upsert_suffix()
-
-        with self._conn:
-            cur = self._conn.execute(
-                sql,
-                (
-                    resolved_pose_db_id,
-                    str(interaction_type),
-                    chain_id,
-                    residue_name,
-                    residue_number,
-                    residue_id,
-                    ligand_residue,
-                    int(occurrence_index),
-                    json_dumps_list(ligand_atom_indices),
-                    json_dumps_list(protein_atom_indices),
-                    json_dumps_list(ligand_parent_atom_indices),
-                    json_dumps_list(protein_parent_atom_indices),
-                    distance,
-                    angle,
-                    json_dumps(metadata),
-                ),
-            )
+        cur = self._conn.execute(
+            sql,
+            (
+                resolved_pose_db_id,
+                str(interaction_type),
+                chain_id,
+                residue_name,
+                residue_number,
+                residue_id,
+                ligand_residue,
+                int(occurrence_index),
+                json_dumps_list(ligand_atom_indices),
+                json_dumps_list(protein_atom_indices),
+                json_dumps_list(ligand_parent_atom_indices),
+                json_dumps_list(protein_parent_atom_indices),
+                distance,
+                angle,
+                json_dumps(metadata),
+            ),
+        )
         return int(cur.lastrowid)
 
     def delete_interactions_for_pose(
@@ -1853,11 +2022,11 @@ class PoseDatabase:
             engine=engine,
             pose_rank=pose_rank,
         )
-        cur = self._conn.execute(
-            "DELETE FROM interactions WHERE pose_db_id = ?",
-            (resolved_pose_db_id,),
-        )
-        self._conn.commit()
+        with self._transaction():
+            cur = self._conn.execute(
+                "DELETE FROM interactions WHERE pose_db_id = ?",
+                (resolved_pose_db_id,),
+            )
         return int(cur.rowcount)
 
     @staticmethod
@@ -2033,75 +2202,43 @@ class PoseDatabase:
             None
         :rtype: None
         """
-        insert_sql = """
-            INSERT INTO interactions (
-                pose_db_id,
-                interaction_type,
-                chain_id,
-                residue_name,
-                residue_number,
-                residue_id,
-                ligand_residue,
-                occurrence_index,
-                ligand_atom_indices_json,
-                protein_atom_indices_json,
-                ligand_parent_atom_indices_json,
-                protein_parent_atom_indices_json,
-                distance,
-                angle,
-                metadata_json
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """ + self._interaction_upsert_suffix()
+        with self._transaction():
+            _bulk_interactions.upsert_payload(self, interactions_by_pose, replace=replace)
 
-        with self._conn:
-            for pose_id, payload in interactions_by_pose.items():
-                resolved_pose_db_id = self._resolve_pose_db_id(pose_id=str(pose_id))
+    def _upsert_interaction_payload_scalar(
+        self,
+        interactions_by_pose: Mapping[str, Optional[Mapping[str, Any]]],
+        *,
+        replace: bool = True,
+    ) -> None:
+        """Transaction-free implementation for an enclosing public write."""
+        insert_sql = _bulk_interactions._INSERT_SQL + self._interaction_upsert_suffix()
+        for pose_id, payload in interactions_by_pose.items():
+            resolved_pose_db_id = self._resolve_pose_db_id(pose_id=str(pose_id))
 
-                if replace:
-                    self._conn.execute(
-                        "DELETE FROM interactions WHERE pose_db_id = ?",
-                        (resolved_pose_db_id,),
-                    )
+            if replace:
+                self._conn.execute(
+                    "DELETE FROM interactions WHERE pose_db_id = ?",
+                    (resolved_pose_db_id,),
+                )
 
-                # No interactions for this pose -> done
-                if payload is None:
-                    continue
+            # No interactions for this pose -> done
+            if payload is None:
+                continue
 
-                if not isinstance(payload, Mapping):
-                    raise TypeError(
-                        "Each interaction payload must be a mapping or None. "
-                        f"Pose {pose_id!r} has type {type(payload).__name__}."
-                    )
+            if not isinstance(payload, Mapping):
+                raise TypeError(
+                    "Each interaction payload must be a mapping or None. "
+                    f"Pose {pose_id!r} has type {type(payload).__name__}."
+                )
 
-                rows = self._flatten_one_pose_interaction_payload(payload)
-                if not rows:
-                    continue
+            rows = self._flatten_one_pose_interaction_payload(payload)
+            if not rows:
+                continue
 
-                for row in rows:
-                    residue_name, residue_number, chain_id = parse_residue_id(
-                        row.get("residue_id")
-                    )
-                    self._conn.execute(
-                        insert_sql,
-                        (
-                            resolved_pose_db_id,
-                            row["interaction_type"],
-                            chain_id,
-                            residue_name,
-                            residue_number,
-                            row.get("residue_id"),
-                            row.get("ligand_residue"),
-                            int(row.get("occurrence_index", 0)),
-                            json_dumps_list(row.get("ligand_atom_indices")),
-                            json_dumps_list(row.get("protein_atom_indices")),
-                            json_dumps_list(row.get("ligand_parent_atom_indices")),
-                            json_dumps_list(row.get("protein_parent_atom_indices")),
-                            row.get("distance"),
-                            row.get("angle"),
-                            json_dumps(row.get("metadata")),
-                        ),
-                    )
+            for row in rows:
+                parameters = _bulk_interactions._payload_parameters(resolved_pose_db_id, row)
+                self._conn.execute(insert_sql, parameters)
 
     def insert_interactions(
         self,
@@ -2126,15 +2263,14 @@ class PoseDatabase:
             None
         :rtype: None
         """
-        with self._conn:
-            for row in rows:
-                self.add_interaction(replace=replace, **dict(row))
+        with self._transaction():
+            _bulk_interactions.insert_rows(self, rows, replace=replace)
 
     def query_interactions(
         self,
         *,
         interaction_id: Optional[int] = None,
-        pose_db_id: Optional[int] = None,
+        pose_db_id: Optional[Union[int, Sequence[int]]] = None,
         pose_id: Optional[Union[str, Sequence[str]]] = None,
         receptor_id: Optional[Union[str, Sequence[str]]] = None,
         ligand_id: Optional[Union[str, Sequence[str]]] = None,
@@ -2149,6 +2285,10 @@ class PoseDatabase:
         as_dataframe: bool = False,
         order_by: Optional[Union[str, Sequence[str]]] = None,
         limit: Optional[int] = None,
+        distance_min: Optional[float] = None,
+        distance_max: Optional[float] = None,
+        angle_min: Optional[float] = None,
+        angle_max: Optional[float] = None,
     ) -> Union[list[InteractionRecord], pd.DataFrame]:
         """
         Query stored interactions using pose-level and residue-level filters.
@@ -2157,8 +2297,8 @@ class PoseDatabase:
             Optional interaction primary-key filter.
         :type interaction_id: Optional[int]
         :param pose_db_id:
-            Optional internal pose id filter.
-        :type pose_db_id: Optional[int]
+            Optional internal pose id or sequence of ids. An empty sequence matches no rows.
+        :type pose_db_id: Optional[Union[int, Sequence[int]]]
         :param pose_id:
             Optional external pose id or sequence of ids.
         :type pose_id: Optional[Union[str, Sequence[str]]]
@@ -2219,6 +2359,8 @@ class PoseDatabase:
             residue_name=residue_name,
             residue_number=residue_number,
             residue_id=residue_id,
+            distance_min=distance_min, distance_max=distance_max,
+            angle_min=angle_min, angle_max=angle_max,
             ligand_residue=ligand_residue,
         )
         order_sql = resolve_order_by(
@@ -2395,6 +2537,10 @@ class PoseDatabase:
         interaction_type: Optional[Union[str, Sequence[str]]] = None,
         residue_id: Optional[Union[str, Sequence[str]]] = None,
         return_by: str = "pose_key",
+        distance_min: Optional[float] = None,
+        distance_max: Optional[float] = None,
+        angle_min: Optional[float] = None,
+        angle_max: Optional[float] = None,
     ) -> dict[Union[int, str], dict[str, list[str]]]:
         """
         Return summarized interactions grouped by pose.
@@ -2434,46 +2580,14 @@ class PoseDatabase:
             Nested summary mapping grouped by pose.
         :rtype: dict[Union[int, str], dict[str, list[str]]]
         """
-        if isinstance(pose_db_id, int):
-            pose_db_id_filter = pose_db_id
-        else:
-            pose_db_id_filter = None
-
-        frame = self.query_interactions(
-            pose_db_id=pose_db_id_filter,
-            pose_id=pose_id,
-            receptor_id=receptor_id,
-            ligand_id=ligand_id,
-            engine=engine,
-            pose_rank=pose_rank,
-            interaction_type=interaction_type,
-            residue_id=residue_id,
-            as_dataframe=True,
+        return compact_summary(
+            self._conn, return_by=return_by,
+            pose_db_id=pose_db_id, pose_id=pose_id, receptor_id=receptor_id,
+            ligand_id=ligand_id, engine=engine, pose_rank=pose_rank,
+            interaction_type=interaction_type, residue_id=residue_id,
+            distance_min=distance_min, distance_max=distance_max,
+            angle_min=angle_min, angle_max=angle_max,
         )
-        if (
-            not frame.empty
-            and pose_db_id is not None
-            and not isinstance(pose_db_id, int)
-        ):
-            ids = {int(x) for x in pose_db_id}
-            frame = frame[frame["pose_db_id"].isin(ids)].copy()
-
-        out: dict[Union[int, str], dict[str, list[str]]] = {}
-        for row in frame.to_dict(orient="records"):
-            key = self._group_key_from_record(row, return_by=return_by)
-            bucket = out.setdefault(key, {})
-            residues = bucket.setdefault(str(row["interaction_type"]), [])
-            residue_text = row.get("residue_id")
-            if residue_text is None:
-                continue
-            residue_text = str(residue_text)
-            if residue_text not in residues:
-                residues.append(residue_text)
-
-        for bucket in out.values():
-            for residues in bucket.values():
-                residues.sort()
-        return out
 
     def get_interaction_details(
         self,
@@ -2487,6 +2601,10 @@ class PoseDatabase:
         interaction_type: Optional[Union[str, Sequence[str]]] = None,
         residue_id: Optional[Union[str, Sequence[str]]] = None,
         return_by: str = "pose_key",
+        distance_min: Optional[float] = None,
+        distance_max: Optional[float] = None,
+        angle_min: Optional[float] = None,
+        angle_max: Optional[float] = None,
     ) -> dict[Union[int, str], dict[str, dict[str, list[dict[str, Any]]]]]:
         """
         Return detailed interactions grouped by pose.
@@ -2526,13 +2644,8 @@ class PoseDatabase:
             Nested detailed mapping grouped by pose.
         :rtype: dict[Union[int, str], dict[str, dict[str, list[dict[str, Any]]]]]
         """
-        if isinstance(pose_db_id, int):
-            pose_db_id_filter = pose_db_id
-        else:
-            pose_db_id_filter = None
-
         frame = self.query_interactions(
-            pose_db_id=pose_db_id_filter,
+            pose_db_id=pose_db_id,
             pose_id=pose_id,
             receptor_id=receptor_id,
             ligand_id=ligand_id,
@@ -2540,6 +2653,8 @@ class PoseDatabase:
             pose_rank=pose_rank,
             interaction_type=interaction_type,
             residue_id=residue_id,
+            distance_min=distance_min, distance_max=distance_max,
+            angle_min=angle_min, angle_max=angle_max,
             as_dataframe=True,
             order_by=[
                 "pose_db_id",
@@ -2548,13 +2663,6 @@ class PoseDatabase:
                 "occurrence_index",
             ],
         )
-        if (
-            not frame.empty
-            and pose_db_id is not None
-            and not isinstance(pose_db_id, int)
-        ):
-            ids = {int(x) for x in pose_db_id}
-            frame = frame[frame["pose_db_id"].isin(ids)].copy()
 
         out: dict[Union[int, str], dict[str, dict[str, list[dict[str, Any]]]]] = {}
         for row in frame.to_dict(orient="records"):
@@ -2606,6 +2714,10 @@ class PoseDatabase:
         mode: str = "binary",
         feature_sep: str = "::",
         index_by: str = "pose_key",
+        distance_min: Optional[float] = None,
+        distance_max: Optional[float] = None,
+        angle_min: Optional[float] = None,
+        angle_max: Optional[float] = None,
     ) -> pd.DataFrame:
         """
         Build a pose-by-feature interaction fingerprint matrix.
@@ -2653,64 +2765,14 @@ class PoseDatabase:
         :raises ValueError:
             If ``mode`` or ``index_by`` is invalid.
         """
-        if mode not in {"binary", "count"}:
-            raise ValueError("mode must be 'binary' or 'count'")
-        if index_by not in {"pose_db_id", "pose_id", "pose_key"}:
-            raise ValueError("index_by must be 'pose_db_id', 'pose_id', or 'pose_key'")
-
-        if isinstance(pose_db_id, int):
-            pose_db_id_filter = pose_db_id
-        else:
-            pose_db_id_filter = None
-
-        frame = self.query_interactions(
-            pose_db_id=pose_db_id_filter,
-            pose_id=pose_id,
-            receptor_id=receptor_id,
-            ligand_id=ligand_id,
-            engine=engine,
-            pose_rank=pose_rank,
-            interaction_type=interaction_type,
-            residue_id=residue_id,
-            as_dataframe=True,
+        return fingerprint_matrix(
+            self._conn, mode=mode, index_by=index_by, feature_sep=feature_sep,
+            pose_db_id=pose_db_id, pose_id=pose_id, receptor_id=receptor_id,
+            ligand_id=ligand_id, engine=engine, pose_rank=pose_rank,
+            interaction_type=interaction_type, residue_id=residue_id,
+            distance_min=distance_min, distance_max=distance_max,
+            angle_min=angle_min, angle_max=angle_max,
         )
-        if (
-            not frame.empty
-            and pose_db_id is not None
-            and not isinstance(pose_db_id, int)
-        ):
-            ids = {int(x) for x in pose_db_id}
-            frame = frame[frame["pose_db_id"].isin(ids)].copy()
-
-        if frame.empty:
-            return pd.DataFrame()
-
-        if index_by == "pose_db_id":
-            frame["_pose_index"] = frame["pose_db_id"]
-        elif index_by == "pose_id":
-            if frame["pose_id"].isna().any():
-                raise ValueError(
-                    "index_by='pose_id' requires all selected poses to have "
-                    "a stored pose_id"
-                )
-            frame["_pose_index"] = frame["pose_id"]
-        else:
-            frame["_pose_index"] = frame["pose_key"]
-
-        frame["_feature"] = (
-            frame["interaction_type"].astype(str)
-            + feature_sep
-            + frame["residue_id"].astype(str)
-        )
-        counts = (
-            frame.groupby(["_pose_index", "_feature"], dropna=False)
-            .size()
-            .unstack(fill_value=0)
-            .sort_index()
-        )
-        if mode == "binary":
-            counts = (counts > 0).astype(int)
-        return counts
 
     def summarize(self) -> pd.DataFrame:
         """
@@ -2853,8 +2915,8 @@ class PoseDatabase:
             + where_sql
             + ")"
         )
-        cur = self._conn.execute(sql, params)
-        self._conn.commit()
+        with self._transaction():
+            cur = self._conn.execute(sql, params)
         return int(cur.rowcount)
 
     def delete_interactions(
@@ -2947,8 +3009,8 @@ class PoseDatabase:
             "SELECT i.interaction_id FROM interactions AS i "
             "INNER JOIN poses AS p ON p.pose_db_id = i.pose_db_id" + where_sql + ")"
         )
-        cur = self._conn.execute(sql, params)
-        self._conn.commit()
+        with self._transaction():
+            cur = self._conn.execute(sql, params)
         return int(cur.rowcount)
 
     def vacuum(self) -> None:

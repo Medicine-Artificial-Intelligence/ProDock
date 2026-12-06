@@ -3,6 +3,7 @@ from __future__ import annotations
 """SQL query helpers for ProDock database filters and ordering."""
 
 from typing import Any, Optional, Sequence, Union
+import math
 
 from .serialization import as_many
 
@@ -45,6 +46,23 @@ def _apply_many_filter(
         placeholders = ", ".join("?" for _ in many)
         clauses.append(f"{column} IN ({placeholders})")
         params.extend(many)
+
+
+def _apply_geometry_filters(clauses, params, *, distance_min=None, distance_max=None,
+                            angle_min=None, angle_max=None):
+    """Inclusive finite bounds; SQL NULL never satisfies a geometry constraint."""
+    for name, lower, upper in (("distance", distance_min, distance_max),
+                               ("angle", angle_min, angle_max)):
+        lo = None if lower is None else float(lower)
+        hi = None if upper is None else float(upper)
+        if any(x is not None and not math.isfinite(x) for x in (lo, hi)):
+            raise ValueError(f"{name} bounds must be finite")
+        if lo is not None and hi is not None and lo > hi:
+            raise ValueError(f"{name}_min must not exceed {name}_max")
+        for value, operator in ((lo, ">="), (hi, "<=")):
+            if value is not None:
+                clauses.append(f"i.{name} {operator} ?")
+                params.append(value)
 
 
 def build_pose_where_clause(
@@ -135,7 +153,7 @@ def build_pose_where_clause(
 def build_interaction_where_clause(
     *,
     interaction_id: Optional[int] = None,
-    pose_db_id: Optional[int] = None,
+    pose_db_id: Optional[Union[int, Sequence[int]]] = None,
     pose_id: FilterType = None,
     receptor_id: FilterType = None,
     ligand_id: FilterType = None,
@@ -147,6 +165,10 @@ def build_interaction_where_clause(
     residue_number: Optional[int] = None,
     residue_id: FilterType = None,
     ligand_residue: FilterType = None,
+    distance_min: Optional[float] = None,
+    distance_max: Optional[float] = None,
+    angle_min: Optional[float] = None,
+    angle_max: Optional[float] = None,
 ) -> tuple[str, list[Any]]:
     """
     Build a ``WHERE`` clause for interaction queries.
@@ -162,8 +184,19 @@ def build_interaction_where_clause(
         clauses.append("i.interaction_id = ?")
         params.append(int(interaction_id))
     if pose_db_id is not None:
-        clauses.append("i.pose_db_id = ?")
-        params.append(int(pose_db_id))
+        if isinstance(pose_db_id, int):
+            clauses.append("i.pose_db_id = ?")
+            params.append(int(pose_db_id))
+        else:
+            # Only normalized integers enter SQL. Literals avoid SQLite's bound
+            # variable limit for large pose selections, without requiring JSON1
+            # or temporary tables on a read-only connection. IN preserves global
+            # ordering/limit semantics and does not duplicate rows for repeated IDs.
+            ids = dict.fromkeys(int(value) for value in pose_db_id)
+            clauses.append(
+                "i.pose_db_id IN (" + ",".join(map(str, ids)) + ")"
+                if ids else "0"
+            )
 
     for column, value in (
         ("p.pose_id", pose_id),
@@ -184,6 +217,10 @@ def build_interaction_where_clause(
     if residue_number is not None:
         clauses.append("i.residue_number = ?")
         params.append(int(residue_number))
+
+    _apply_geometry_filters(clauses, params, distance_min=distance_min,
+                            distance_max=distance_max, angle_min=angle_min,
+                            angle_max=angle_max)
 
     if not clauses:
         return "", params

@@ -1,14 +1,9 @@
-This folder contains third-party binaries used by **ProDock**. It is intentionally small and meant to make distribution and developer setup straightforward while remaining license-compliant.
+# External docking engines in ProDock 0.6.0
 
-## Included (examples)
-- `qvina02` — QuickVina2 binary (Apache-2.0). Upstream: **https://github.com/QVina/qvina/tree/master**. See `LICENSE`.
-- `smina` — smina binary (GPL-2.0). Upstream: **https://github.com/mwojcikowski/smina/tree/master**. See `LICENSE.APACHE` and `LICENSE.GNU`.
+The wheel and source distribution contain **no Smina, QuickVina or QuickVina-W executables**. Install the engines you use separately and supply their paths through `engine_executables`, `set_executable()`, or `PATH`. ProDock does not download engines automatically. The Vina Python backend is a separately installed package dependency.
 
-> Replace the placeholder upstream URLs and versions with the concrete links and version strings you obtained when grabbing the binary.
+[distribution.json](distribution.json) describes this packaging policy. Engine choices, seeds, search settings and the existing resolution order are unchanged. The default pipeline still selects Smina and QuickVina; those external programs must be installed before using that default.
 
----
+[manifest.json](manifest.json), [NOTICE.txt](NOTICE.txt) and the files in [licenses](licenses/) preserve the November 2026 audit of three inherited development binaries. Those audit records remain historical evidence. Their unresolved source/build details have not been changed into positive claims, and their binary bytes are excluded from both shipping archives. Source-tree rollback copies, when present in a development checkout, are not distribution contents.
 
-## Important licensing notes
-- `smina` is licensed under **GNU GPL v2**. Distribution of the binary requires that you either:
-  - include the corresponding **complete source** in this repository (recommended), or
-  - include a clear **written offer** describing where the source can be obtained and an offer to provide it on request (see `LICENSE.APACHE` and `LICENSE.GNU`.).
+ProDock's MIT license covers its own code. Independently installed engines and their dependencies retain their respective licenses and installation requirements. See [the installation guide](../../../doc/guides/installation.md) for explicit configuration.

@@ -265,6 +265,8 @@ class DockEvaluator:
         """
         coords = []
         for atom in _ob.OBMolAtomIter(obmol):
+            if atom.GetAtomicNum() == 1:
+                continue
             coords.append([atom.GetX(), atom.GetY(), atom.GetZ()])
         return np.asarray(coords, dtype=float)
 
@@ -280,11 +282,11 @@ class DockEvaluator:
         B = coords_ref - ref_c
         H = A.T @ B
         U, S, Vt = np.linalg.svd(H)
-        R = Vt.T @ U.T
+        R = U @ Vt
         # reflection correction
         if np.linalg.det(R) < 0:
             Vt[-1, :] *= -1
-            R = Vt.T @ U.T
+            R = U @ Vt
         A_rot = A @ R
         diff = A_rot - B
         rmsd = math.sqrt((diff**2).sum() / coords_ref.shape[0])
@@ -321,6 +323,8 @@ class DockEvaluator:
         ref: MolLike,
         probe: MolLike,
         atom_map: Optional[Sequence[Tuple[int, int]]] = None,
+        *,
+        align: bool = True,
     ) -> float:
         """
         Compute RMSD between ``ref`` and ``probe`` molecules using the selected engine.
@@ -330,10 +334,19 @@ class DockEvaluator:
         :param probe: Probe molecule (RDKit Mol or file path)
         :type probe: rdkit.Chem.Mol or Path or str
         :param atom_map: optional list of (ref_idx, probe_idx) atom index pairs to constrain alignment
+        :param align: Fit the ligand before comparison (default). Set to False
+            for redocking RMSD in the shared protein coordinate frame. This
+            fixed-frame mode currently requires the RDKit backend.
         :type atom_map: sequence of tuple(int,int) or None
         :returns: RMSD in Angstroms (float)
         :raises ValueError: on parsing/align errors or if backend is not available
         """
+        if atom_map is not None and self.engine != "rdkit":
+            raise ValueError("Explicit atom maps require the rdkit backend")
+
+        if not align and self.engine != "rdkit":
+            raise ValueError("Fixed-frame RMSD requires the rdkit backend")
+
         if self.engine == "rdkit":
             if not _HAS_RDKIT:
                 raise ImportError("RDKit not available")
@@ -348,6 +361,22 @@ class DockEvaluator:
                 probe_m = Chem.RemoveHs(probe_m)
             except Exception:
                 pass
+
+            if not align:
+                from rdkit.Chem import rdMolAlign
+
+                if atom_map is not None:
+                    mapping = [
+                        [(probe_idx, ref_idx) for ref_idx, probe_idx in atom_map]
+                    ]
+                    return float(rdMolAlign.CalcRMS(probe_m, ref_m, map=mapping))
+                try:
+                    probe_m = AllChem.AssignBondOrdersFromTemplate(ref_m, probe_m)
+                except Exception:
+                    pass
+                # CalcRMS searches symmetry-equivalent atom mappings without
+                # fitting the ligand. A displaced pose must remain displaced.
+                return float(rdMolAlign.CalcRMS(probe_m, ref_m))
 
             # When no explicit atom map is supplied, prefer a symmetry-aware,
             # bond-order-tolerant match. Docked poses recovered from PDBQT often
@@ -373,7 +402,7 @@ class DockEvaluator:
                 if atom_map is None:
                     rmsd_val = AllChem.AlignMol(probe_m, ref_m)
                 else:
-                    rmsd_val = AllChem.AlignMol(probe_m, ref_m, atomMap=list(atom_map))
+                    rmsd_val = AllChem.AlignMol(probe_m, ref_m, atomMap=[(probe_idx, ref_idx) for ref_idx, probe_idx in atom_map])
             except Exception as exc:
                 raise ValueError(f"RDKit alignment failed: {exc}")
             return float(rmsd_val)
@@ -387,10 +416,11 @@ class DockEvaluator:
             try:
                 if hasattr(_ob, "OBAlign"):
                     aligner = _ob.OBAlign()
-                    aligner.Setup(ob_ref, ob_prb)
-                    rms = aligner.RMSD()
-                    if rms is not None:
-                        return float(rms)
+                    aligner.SetRefMol(ob_ref)
+                    aligner.SetTargetMol(ob_prb)
+                    if not aligner.Align():
+                        raise ValueError("Open Babel least-squares alignment failed")
+                    return float(aligner.GetRMSD())
             except Exception:
                 # ignore and fallback
                 pass

@@ -1,0 +1,39 @@
+Recovered third-party notices — audited 2026-11-24
+
+These notices describe identified upstream sources. They are not a complete
+inventory of all components linked into the three bundled static executables.
+See manifest.json for exact binary identities and unresolved provenance gaps.
+
+QuickVina 2 and QuickVina-W
+  Upstream: https://github.com/QVina/qvina
+  Audited revision: f4bb3b1073a0d50bb2f1fdd14d38594f937602ee
+  Root license: Apache License 2.0; reproduced in licenses/LICENSE.APACHE.
+  Source src/main/main.cpp retains:
+    Copyright (c) 2006-2010, The Scripps Research Institute
+    Author: Dr. Oleg Trott, The Olson Lab, The Scripps Research Institute
+  That source header applies the Apache License 2.0 and its warranty disclaimer.
+  The upstream README credits the QuickVina 2 publication to Amr Alhossary,
+  Stephanus Daniel Handoko, Yuguang Mu and Chee-Keong Kwoh, and the QuickVina-W
+  publication to Nafisa M. Hassan, Amr A. Alhossary, Yuguang Mu and Chee-Keong
+  Kwoh. Publication credits are not a reconstructed copyright assignment.
+  No separate upstream NOTICE file was found in the audited repository tree.
+
+Smina
+  Original project: https://sourceforge.net/projects/smina/
+  Original source: https://git.code.sf.net/p/smina/code
+  Notice-reference revision: 192d6fdeac509cdee182f978313383390b527961
+  Project license declaration: GNU GPL version 2.
+  Source license texts: licenses/LICENSE.GNU and licenses/LICENSE.APACHE.
+  Source src/lib/model.cpp retains the same Scripps copyright and Oleg Trott
+  author notice quoted above under Apache License 2.0.
+  The project identifies David Koes as maintainer. This is attribution, not a
+  claim that the audited source revision produced the bundled executable.
+  Open Babel symbols and data paths occur in the executable. Exact linked
+  Open Babel, Boost, Eigen, C/C++ runtime and other dependency revisions and
+  applicable notices have not been reconstructed. No complete corresponding
+  source bundle or written source offer for this executable was recovered.
+
+ProDock's own code is licensed separately under the repository root LICENSE.
+Retain the upstream license texts with these executables. Do not interpret this
+partial recovered inventory as a statement that all distribution requirements
+have been satisfied.

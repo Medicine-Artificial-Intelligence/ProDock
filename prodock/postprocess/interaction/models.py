@@ -354,6 +354,9 @@ class PoseInteractionTableResult:
     countvectors: Optional[List[Any]] = None
     molecule_names: List[str] = field(default_factory=list)
 
+    # Populated when explicit reference poses are supplied to the pipeline.
+    contact_comparison_df: pd.DataFrame = field(default_factory=pd.DataFrame)
+
     def serializable_merged_df(self) -> pd.DataFrame:
         """
         Return a CSV-friendly merged pose table.

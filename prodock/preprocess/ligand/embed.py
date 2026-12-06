@@ -571,15 +571,32 @@ class Embedder:
             ``True`` if embedding succeeded, otherwise ``False``.
         :rtype: bool
         """
+        original_seed = params.randomSeed
+        original_random = params.useRandomCoords
+        attempts = []
         try:
-            try:
-                res = AllChem.EmbedMolecule(mol, params)
-            except TypeError:
-                res = AllChem.EmbedMolecule(mol, randomSeed=rs)
-            return res != -1
+            for attempt in range(3):
+                params.randomSeed = (int(rs) + attempt) % 2147483647
+                params.useRandomCoords = original_random if attempt == 0 else True
+                try:
+                    res = AllChem.EmbedMolecule(mol, params)
+                except TypeError:
+                    res = AllChem.EmbedMolecule(mol, randomSeed=params.randomSeed,
+                                               useRandomCoords=params.useRandomCoords)
+                attempts.append({"seed": params.randomSeed,
+                                 "use_random_coordinates": params.useRandomCoords,
+                                 "return_code": res})
+                if res != -1:
+                    return True
+            return False
         except Exception:
             logger.debug("Embedder: single embed exception", exc_info=False)
             return False
+        finally:
+            import json
+            mol.SetProp("_ProDockEmbeddingAttempts", json.dumps(attempts))
+            params.randomSeed = original_seed
+            params.useRandomCoords = original_random
 
     @staticmethod
     def _embed_multiple_confs(

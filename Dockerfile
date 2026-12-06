@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /build
 RUN python -m pip install --upgrade pip setuptools wheel build hatchling
 
-COPY pyproject.toml README.md CHANGELOG.md ./
+COPY pyproject.toml hatch_build.py README.md CHANGELOG.md LICENSE ./
 COPY prodock/ ./prodock
 COPY requirements.txt ./requirements.txt
 

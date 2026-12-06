@@ -143,3 +143,7 @@ class InteractionProcessingError(InteractionError):
                 "Failed to process interaction table"
             ) from exc
     """
+
+
+class InvalidReceptorInputError(InteractionError):
+    """Receptor chemistry cannot be converted safely for profiling."""

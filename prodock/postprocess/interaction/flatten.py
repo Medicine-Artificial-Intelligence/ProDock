@@ -3,6 +3,7 @@ from __future__ import annotations
 """Flattening and pose-level summarization helpers for ProLIF metadata."""
 
 import json
+import math
 from collections import defaultdict
 from typing import Any, Dict, Iterable, List, Mapping, MutableMapping, Sequence
 
@@ -52,6 +53,8 @@ def _jsonable(value: Any) -> Any:
         JSON-serializable representation.
     :rtype: Any
     """
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     if isinstance(value, Mapping):
@@ -183,7 +186,7 @@ def flatten_ifp(
                 "distance": metadata.get("distance"),
                 "angle": metadata.get("angle"),
                 "metadata": _jsonable(metadata),
-                "metadata_json": json.dumps(_jsonable(metadata), sort_keys=True),
+                "metadata_json": json.dumps(_jsonable(metadata), sort_keys=True, allow_nan=False),
             }
             rows.append(row)
 
@@ -230,7 +233,7 @@ def build_pose_interaction_table(
         keep_columns = [column for column in keep_columns if column in cleaned.columns]
         for pose_id, pose_df in cleaned.groupby("pose_id", sort=False):
             payload_by_pose[str(pose_id)] = (
-                pose_df[keep_columns].to_dict(orient="records") or None
+                _jsonable(pose_df[keep_columns].to_dict(orient="records")) or None
             )
 
     rows: List[Dict[str, Any]] = []
@@ -241,7 +244,7 @@ def build_pose_interaction_table(
                 "pose_id": str(pose_id),
                 "interaction_events": payload,
                 "interaction_events_json": (
-                    json.dumps(_jsonable(payload), sort_keys=True)
+                    json.dumps(_jsonable(payload), sort_keys=True, allow_nan=False)
                     if payload is not None
                     else None
                 ),
@@ -280,7 +283,7 @@ def _record_to_detail_entry(record: Mapping[str, Any]) -> Dict[str, Any]:
     metadata = record.get("metadata")
     if metadata not in (None, {}):
         entry["metadata"] = _jsonable(metadata)
-    return entry
+    return _jsonable(entry)
 
 
 def build_pose_summary_table(
@@ -349,13 +352,13 @@ def build_pose_summary_table(
                 "pose_id": str(pose_id),
                 "interaction_compact": compact_payload,
                 "interaction_compact_json": (
-                    json.dumps(_jsonable(compact_payload), sort_keys=True)
+                    json.dumps(_jsonable(compact_payload), sort_keys=True, allow_nan=False)
                     if compact_payload is not None
                     else None
                 ),
                 "interaction_detail": detail_payload,
                 "interaction_detail_json": (
-                    json.dumps(_jsonable(detail_payload), sort_keys=True)
+                    json.dumps(_jsonable(detail_payload), sort_keys=True, allow_nan=False)
                     if detail_payload is not None
                     else None
                 ),

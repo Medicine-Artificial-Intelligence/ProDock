@@ -96,6 +96,16 @@ Vec3 = Tuple[float, float, float]
 CenterSize = Tuple[Sequence[float], Sequence[float]]
 
 
+def _campaign_exhaustiveness(value, extra):
+    options = extra.get("engine_options") or {}
+    if isinstance(options, Mapping) and options.get("search_policy") in {
+        "fast", "balanced", "detailed", "custom"
+    }:
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+            raise ValueError("An explicit native search policy requires integer or None exhaustiveness")
+    return None if value is None else int(value)
+
+
 @dataclass
 class LigandSpec:
     """
@@ -108,10 +118,15 @@ class LigandSpec:
     :param ligand:
         Absolute or relative path to the ligand structure file.
     :type ligand: str
+
+    :param out:
+        Optional explicit docking output path; omitted from saved defaults.
+    :type out: Optional[str]
     """
 
     id: str
     ligand: str
+    out: Optional[str] = None
 
     def __repr__(self) -> str:
         """
@@ -170,8 +185,8 @@ class SoftwareSpec:
     :type seed: int
 
     :param exhaustiveness:
-        Search exhaustiveness.
-    :type exhaustiveness: int
+        Search exhaustiveness, or None for the engine's explicit native policy.
+    :type exhaustiveness: Optional[int]
 
     :param n_poses:
         Number of poses to write.
@@ -189,7 +204,7 @@ class SoftwareSpec:
     name: str
     cpu: int = 4
     seed: int = 42
-    exhaustiveness: int = 16
+    exhaustiveness: Optional[int] = 16
     n_poses: int = 20
     ligands: List[LigandSpec] = field(default_factory=list)
     extra: Dict[str, Any] = field(default_factory=dict)
@@ -226,7 +241,8 @@ class SoftwareSpec:
             "seed": self.seed,
             "exhaustiveness": self.exhaustiveness,
             "n_poses": self.n_poses,
-            "ligands": [asdict(lig) for lig in self.ligands],
+            "ligands": [{key: value for key, value in asdict(lig).items()
+                         if key != "out" or value is not None} for lig in self.ligands],
         }
         data.update(self.extra)
         return data
@@ -250,11 +266,12 @@ class SoftwareSpec:
         base_keys = {"name", "cpu", "seed", "exhaustiveness", "n_poses", "ligands"}
         ligands = [LigandSpec(**lig) for lig in data.get("ligands", [])]
         extra = {k: v for k, v in data.items() if k not in base_keys}
+        exhaustiveness = data.get("exhaustiveness", 16)
         return cls(
             name=str(data["name"]),
             cpu=int(data.get("cpu", 4)),
             seed=int(data.get("seed", 42)),
-            exhaustiveness=int(data.get("exhaustiveness", 16)),
+            exhaustiveness=_campaign_exhaustiveness(exhaustiveness, extra),
             n_poses=int(data.get("n_poses", 20)),
             ligands=ligands,
             extra=extra,
@@ -579,7 +596,7 @@ class Campaign:
         *,
         cpu: int = 4,
         seed: int = 42,
-        exhaustiveness: int = 16,
+        exhaustiveness: Optional[int] = 16,
         n_poses: int = 20,
         engine_overrides: Optional[Mapping[str, Mapping[str, Any]]] = None,
         ligand_pattern: str = "*.pdbqt",
@@ -629,7 +646,7 @@ class Campaign:
 
         :param exhaustiveness:
             Default search exhaustiveness for all engines.
-        :type exhaustiveness: int
+        :type exhaustiveness: Optional[int]
 
         :param n_poses:
             Default number of poses for all engines.
@@ -739,11 +756,12 @@ class Campaign:
             softwares: List[SoftwareSpec] = []
             for engine in engines:
                 overrides = dict(engine_overrides.get(engine, {}))
+                engine_exhaustiveness = overrides.pop("exhaustiveness", exhaustiveness)
                 software = SoftwareSpec(
                     name=str(engine),
                     cpu=int(overrides.pop("cpu", cpu)),
                     seed=int(overrides.pop("seed", seed)),
-                    exhaustiveness=int(overrides.pop("exhaustiveness", exhaustiveness)),
+                    exhaustiveness=_campaign_exhaustiveness(engine_exhaustiveness, overrides),
                     n_poses=int(overrides.pop("n_poses", n_poses)),
                     ligands=list(ligands),
                     extra=overrides,

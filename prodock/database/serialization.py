@@ -16,6 +16,10 @@ _RESIDUE_ID_RE = re.compile(
     r"^(?P<name>[A-Za-z0-9_]+?)(?P<number>-?\d+)?(?:\.(?P<chain>[A-Za-z0-9_]+))?$"
 )
 
+# JSONEncoder creates per-call traversal state, so it can be reused even by
+# reentrant default=str callbacks. Keep the original encoding and snapshots.
+_JSON_ENCODER = json.JSONEncoder(ensure_ascii=False, default=str)
+
 
 def json_dumps(value: Optional[Mapping[str, Any]]) -> str:
     """
@@ -45,12 +49,13 @@ def json_dumps(value: Optional[Mapping[str, Any]]) -> str:
     """
     if value is None:
         return "{}"
-    try:
-        if pd.isna(value):
-            return "{}"
-    except Exception:
-        pass
-    return json.dumps(dict(value), ensure_ascii=False, default=str)
+    if type(value) is not dict:
+        try:
+            if pd.isna(value):
+                return "{}"
+        except Exception:
+            pass
+    return _JSON_ENCODER.encode(dict(value))
 
 
 def json_dumps_list(value: Optional[Sequence[Any]]) -> str:
@@ -80,7 +85,9 @@ def json_dumps_list(value: Optional[Sequence[Any]]) -> str:
         >>> json_dumps_list(None)
         '[]'
     """
-    return json.dumps(list(value or []), ensure_ascii=False, default=str)
+    if value is None or (type(value) in (list, tuple) and not value):
+        return "[]"
+    return _JSON_ENCODER.encode(list(value or []))
 
 
 def json_loads_dict(value: Optional[str]) -> dict[str, Any]:
