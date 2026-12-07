@@ -1,4 +1,5 @@
 """Contracts shared by opt-in external GPU engines (no bundled engine code)."""
+
 from __future__ import annotations
 
 from functools import lru_cache
@@ -41,8 +42,12 @@ def _process_fingerprints(records):
 
 def _process_source_records():
     records = []
-    for path in (Path(__file__).with_name("_process_guard.py"), Path(__file__), Path(sys.executable),
-                 Path(__file__).with_name("benchmark_guard.py")):
+    for path in (
+        Path(__file__).with_name("_process_guard.py"),
+        Path(__file__),
+        Path(sys.executable),
+        Path(__file__).with_name("benchmark_guard.py"),
+    ):
         stat = path.stat()
         records.append((str(path), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
     return tuple(records)
@@ -53,47 +58,81 @@ def process_tree_signature() -> dict:
     guard, client, interpreter, wrapper = _process_fingerprints(_process_source_records())
     if sys.platform.startswith("linux"):
         from ._process_guard import pidfd_backend
+
         api = pidfd_backend()
     else:
         api = {"pidfd_open": "unavailable", "pidfd_send_signal": "unavailable"}
-    return {"guard_sha256": guard,
-            "client_sha256": client, "system": platform.system(),
-            "release": platform.release(), "machine": platform.machine(), "host": platform.node(),
-            "python_version": sys.version, "python_sha256": interpreter, "benchmark_wrapper_sha256": wrapper,
-            "pidfd_api": api}
+    return {
+        "guard_sha256": guard,
+        "client_sha256": client,
+        "system": platform.system(),
+        "release": platform.release(),
+        "machine": platform.machine(),
+        "host": platform.node(),
+        "python_version": sys.version,
+        "python_sha256": interpreter,
+        "benchmark_wrapper_sha256": wrapper,
+        "pidfd_api": api,
+    }
 
 
 def _strict_context(env: dict) -> dict:
     if not sys.platform.startswith("linux"):
-        raise RuntimeError("Strict descendant cleanup requires Linux pidfds; portable cleanup remains process-group-only")
+        raise RuntimeError(
+            "Strict descendant cleanup requires Linux pidfds; portable cleanup remains process-group-only"
+        )
     from ._process_guard import require_pidfds
+
     require_pidfds()
     signature = process_tree_signature()
     bootstrap = env.get("PRODOCK_PROCESS_TREE_BOOTSTRAP") == "1"
     if bootstrap:
-        return {"signature": signature, "qualification": "synthetic_bootstrap_unqualified",
-                "session_nonce": env.get("PRODOCK_GUARD_SESSION_NONCE")}
+        return {
+            "signature": signature,
+            "qualification": "synthetic_bootstrap_unqualified",
+            "session_nonce": env.get("PRODOCK_GUARD_SESSION_NONCE"),
+        }
     path = env.get("PRODOCK_PROCESS_TREE_QUALIFICATION")
     if not path:
         raise ValueError("Strict descendant cleanup requires an actual Linux process qualification receipt")
     receipt = json.loads(Path(path).read_text())
-    controls = {"normal_io", "leader_exit", "timeout", "interrupt", "caller_death", "unrelated_survives", "stale_pidfd", "outer_environment"}
-    if (receipt.get("signature") != signature or receipt.get("passed") is not True
-            or not controls.issubset(set(receipt.get("controls", [])))
-            or receipt.get("failures") != 0 or receipt.get("skipped") != 0
-            or receipt.get("tests_run") != len(controls) or receipt.get("source_unchanged") is not True):
-        raise ValueError("Process qualification does not cover this exact runtime/source and all required controls")
+    controls = {
+        "normal_io",
+        "leader_exit",
+        "timeout",
+        "interrupt",
+        "caller_death",
+        "unrelated_survives",
+        "stale_pidfd",
+        "outer_environment",
+    }
+    if (
+        receipt.get("signature") != signature
+        or receipt.get("passed") is not True
+        or not controls.issubset(set(receipt.get("controls", [])))
+        or receipt.get("failures") != 0
+        or receipt.get("skipped") != 0
+        or receipt.get("tests_run") != len(controls)
+        or receipt.get("source_unchanged") is not True
+    ):
+        raise ValueError(
+            "Process qualification does not cover this exact runtime/source and all required controls"
+        )
     for field in ("evidence", "tests"):
         evidence = receipt.get(field, {})
         if not evidence.get("path") or file_digest(evidence["path"]) != evidence.get("sha256"):
             raise ValueError("Process qualification evidence/tests are missing or changed")
-    return {"signature": signature, "qualification": {"path": str(Path(path).absolute()), "sha256": file_digest(path)},
-            "session_nonce": env.get("PRODOCK_GUARD_SESSION_NONCE")}
+    return {
+        "signature": signature,
+        "qualification": {"path": str(Path(path).absolute()), "sha256": file_digest(path)},
+        "session_nonce": env.get("PRODOCK_GUARD_SESSION_NONCE"),
+    }
 
 
 def _run_strict(command, *, log, timeout, env, clear_control_env=False, stderr_log=None):
     context = _strict_context(env)
     from ._process_guard import open_pidfd
+
     receipt_path = log.with_name(log.name + ".process.json")
     # Remove stale proof before launch. A failed guard cannot reuse old success.
     receipt_path.unlink(missing_ok=True)
@@ -101,28 +140,50 @@ def _run_strict(command, *, log, timeout, env, clear_control_env=False, stderr_l
     caller_fd = None
     try:
         caller_fd = open_pidfd(os.getpid())
-        wrapper = [sys.executable, "-I", str(Path(__file__).with_name("_process_guard.py")),
-                   "--lifeline", str(read_fd), "--caller-pidfd", str(caller_fd),
-                   "--receipt", str(receipt_path.absolute()), "--context-json", json.dumps(context),
-                   "--command-json", json.dumps([os.fspath(part) for part in command])]
+        wrapper = [
+            sys.executable,
+            "-I",
+            str(Path(__file__).with_name("_process_guard.py")),
+            "--lifeline",
+            str(read_fd),
+            "--caller-pidfd",
+            str(caller_fd),
+            "--receipt",
+            str(receipt_path.absolute()),
+            "--context-json",
+            json.dumps(context),
+            "--command-json",
+            json.dumps([os.fspath(part) for part in command]),
+        ]
         if timeout is not None:
             wrapper += ["--timeout", str(timeout)]
         if clear_control_env:
             wrapper += ["--clear-control-env"]
         with ExitStack() as streams:
             handle = streams.enter_context(log.open("w"))
-            error_handle = streams.enter_context(stderr_log.open("w")) if stderr_log is not None else subprocess.STDOUT
-            guard = subprocess.Popen(wrapper, stdout=handle, stderr=error_handle, env=env,
-                                     start_new_session=True, pass_fds=(read_fd, caller_fd))
-            os.close(read_fd);read_fd = None
-            os.close(caller_fd);caller_fd = None
+            error_handle = (
+                streams.enter_context(stderr_log.open("w")) if stderr_log is not None else subprocess.STDOUT
+            )
+            guard = subprocess.Popen(
+                wrapper,
+                stdout=handle,
+                stderr=error_handle,
+                env=env,
+                start_new_session=True,
+                pass_fds=(read_fd, caller_fd),
+            )
+            os.close(read_fd)
+            read_fd = None
+            os.close(caller_fd)
+            caller_fd = None
             try:
                 guard.wait()
             except BaseException:
                 # Never kill the supervisor: it must survive caller/group death
                 # and finish reaping escaped sessions. Repeated interrupts may
                 # interrupt this wait, but the lifeline remains closed.
-                os.close(write_fd);write_fd = None
+                os.close(write_fd)
+                write_fd = None
                 guard.wait()
                 raise
         result = json.loads(receipt_path.read_text())
@@ -146,8 +207,14 @@ def _run_strict(command, *, log, timeout, env, clear_control_env=False, stderr_l
                 os.close(fd)
 
 
-def run_captured(command: list[str], *, log: Path, timeout: float | None, env: dict | None = None,
-                 stderr_log: Path | None = None) -> int:
+def run_captured(
+    command: list[str],
+    *,
+    log: Path,
+    timeout: float | None,
+    env: dict | None = None,
+    stderr_log: Path | None = None,
+) -> int:
     """Capture diagnostics, preserving portable API and timeout/interrupt types.
 
     ``stderr_log`` optionally preserves a separate stderr stream. Its default
@@ -166,18 +233,19 @@ def run_captured(command: list[str], *, log: Path, timeout: float | None, env: d
         return _run_strict(command, log=log, timeout=timeout, env=effective_env, stderr_log=stderr_log)
     # This is an explicit weaker-contract receipt, never full descendant proof.
     try:
-        log.with_name(log.name + ".process.json").write_text(json.dumps({
-            "contract": "owned_process_group_only", "qualified_full_descendant_cleanup": False}) + "\n")
+        log.with_name(log.name + ".process.json").write_text(
+            json.dumps({"contract": "owned_process_group_only", "qualified_full_descendant_cleanup": False}) + "\n"
+        )
     except OSError:
         # Diagnostics are additive in compatibility mode; inability to create
         # a sidecar must not break a previously valid legacy engine invocation.
         import warnings
+
         warnings.warn("Could not record portable process-group-only cleanup contract", RuntimeWarning)
     with ExitStack() as streams:
         handle = streams.enter_context(log.open("w"))
         error_handle = streams.enter_context(stderr_log.open("w")) if stderr_log is not None else subprocess.STDOUT
-        process = subprocess.Popen(command, stdout=handle, stderr=error_handle,
-                                   start_new_session=True, env=env)
+        process = subprocess.Popen(command, stdout=handle, stderr=error_handle, start_new_session=True, env=env)
         try:
             return process.wait(timeout=timeout)
         except BaseException:
@@ -191,6 +259,7 @@ def run_captured(command: list[str], *, log: Path, timeout: float | None, env: d
 
 def atomic_copy(source: Path, destination: Path) -> None:
     import shutil
+
     destination.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix="." + destination.name + "-", dir=destination.parent)
     os.close(fd)
@@ -214,8 +283,13 @@ def gpu_memory_budget(device: int, headroom: float = 0.20) -> dict:
         if device < 0 or device >= len(devices) or devices == ["-1"]:
             raise ValueError("GPU is outside CUDA_VISIBLE_DEVICES")
         physical = devices[device]
-    query = subprocess.run(["nvidia-smi", "--query-gpu=index,uuid,memory.total,memory.free",
-                            "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10, check=True)
+    query = subprocess.run(
+        ["nvidia-smi", "--query-gpu=index,uuid,memory.total,memory.free", "--format=csv,noheader,nounits"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=True,
+    )
     matches = []
     for line in query.stdout.splitlines():
         index, uuid, total, free = [part.strip() for part in line.split(",")]
@@ -229,13 +303,20 @@ def gpu_memory_budget(device: int, headroom: float = 0.20) -> dict:
     budget = math.floor(free_mib - total_mib * headroom)
     if budget <= 0:
         raise MemoryError("Insufficient free VRAM to retain required headroom")
-    return {"device_uuid": uuid, "total_mib": total_mib, "free_mib": free_mib,
-            "headroom": headroom, "budget_mib": budget}
+    return {
+        "device_uuid": uuid,
+        "total_mib": total_mib,
+        "free_mib": free_mib,
+        "headroom": headroom,
+        "budget_mib": budget,
+    }
 
 
 def verify_capability_receipt(path: str | Path | None, executable: str, capability: str) -> dict:
     if path is None:
-        raise ValueError(f"External engine requires a capability receipt for {capability}; see prodock/dock/GPU_ENGINES.md")
+        raise ValueError(
+            f"External engine requires a capability receipt for {capability}; see prodock/dock/GPU_ENGINES.md"
+        )
     receipt = json.loads(Path(path).read_text())
     if receipt.get("binary_sha256") != file_digest(executable):
         raise ValueError("External engine capability receipt does not match executable SHA-256")
@@ -256,7 +337,9 @@ def validate_pdbqt(path: Path, *, allow_macrocycles: bool = False) -> list[tuple
                 raise ValueError("Boron is unsupported by this GPU adapter; ligand was not modified")
             if kind.startswith(("CG", "G")) and not allow_macrocycles:
                 raise ValueError("Macrocycle glue atoms are not qualified by this GPU adapter")
-            if len(line) < 54 or not all(math.isfinite(float(line[a:b])) for a, b in ((30, 38), (38, 46), (46, 54))):
+            if len(line) < 54 or not all(
+                math.isfinite(float(line[a:b])) for a, b in ((30, 38), (38, 46), (46, 54))
+            ):
                 raise ValueError("PDBQT contains invalid coordinates")
             atoms.append((line[6:11].strip(), line[12:16].strip(), kind))
         if line.startswith("BEGIN_RES"):
@@ -283,7 +366,9 @@ def complete_pdbqt_output(path: Path, expected_atoms: list) -> bool:
                 models.append(current)
                 in_model = False
             elif line.startswith(("ATOM  ", "HETATM")):
-                if not in_model or not all(math.isfinite(float(line[a:b])) for a, b in ((30, 38), (38, 46), (46, 54))):
+                if not in_model or not all(
+                    math.isfinite(float(line[a:b])) for a, b in ((30, 38), (38, 46), (46, 54))
+                ):
                     return False
                 current.append((line[6:11].strip(), line[12:16].strip(), line.split()[-1]))
         return bool(models) and not in_model

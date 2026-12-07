@@ -53,7 +53,8 @@ def baseline_class():
     source = next((path for path in candidates if path.is_file()), None)
     assert source is not None, f"No frozen pose_db.py under {root}"
     spec = importlib.util.spec_from_file_location(
-        "_baseline_database", source.parent / "__init__.py",
+        "_baseline_database",
+        source.parent / "__init__.py",
         submodule_search_locations=[str(source.parent)],
     )
     assert spec is not None and spec.loader is not None
@@ -77,18 +78,21 @@ def molecule():
         conf.SetId(conformer_id)
         conf.SetBoolProp("geometry_evidence", True)
         for atom in range(mol.GetNumAtoms()):
-            conf.SetAtomPosition(
-                atom, (atom * 0.1731, conformer_id * 0.1234567, -atom * 0.314159)
-            )
+            conf.SetAtomPosition(atom, (atom * 0.1731, conformer_id * 0.1234567, -atom * 0.314159))
         mol.AddConformer(conf, assignId=False)
     return mol
 
 
 def pose(index, **changes):
     row = dict(
-        receptor_id="R", ligand_id=f"L{index}", engine="vina", pose_rank=1,
-        pose_id=f"P{index}", affinity=-7.0 - index / 10,
-        mol=molecule(), score_data={"raw": [index, 0.125]},
+        receptor_id="R",
+        ligand_id=f"L{index}",
+        engine="vina",
+        pose_rank=1,
+        pose_id=f"P{index}",
+        affinity=-7.0 - index / 10,
+        mol=molecule(),
+        score_data={"raw": [index, 0.125]},
         score_metadata={"units": "kcal/mol"},
     )
     row.update(changes)
@@ -97,10 +101,17 @@ def pose(index, **changes):
 
 def event(index, **changes):
     row = dict(
-        pose_id="P0", interaction_type="HBDonor", residue_id="ASP-2.A",
-        occurrence_index=index, ligand_residue="LIG1", distance=2.5 + index / 10,
-        angle=140.125, ligand_atom_indices=[2, 1], protein_atom_indices=[8],
-        ligand_parent_atom_indices=[102, 101], protein_parent_atom_indices=[208],
+        pose_id="P0",
+        interaction_type="HBDonor",
+        residue_id="ASP-2.A",
+        occurrence_index=index,
+        ligand_residue="LIG1",
+        distance=2.5 + index / 10,
+        angle=140.125,
+        ligand_atom_indices=[2, 1],
+        protein_atom_indices=[8],
+        ligand_parent_atom_indices=[102, 101],
+        protein_parent_atom_indices=[208],
         metadata={"evidence": {"ordinal": index}},
     )
     row.update(changes)
@@ -120,9 +131,7 @@ def scientific_snapshot(db):
     """
     poses = sql_rows(db, "poses")
     identities = {
-        row["pose_db_id"]: (
-            row["receptor_id"], row["ligand_id"], row["engine"], row["pose_rank"]
-        ) for row in poses
+        row["pose_db_id"]: (row["receptor_id"], row["ligand_id"], row["engine"], row["pose_rank"]) for row in poses
     }
     result = {}
     for table in ("receptors", "ligands", "engines", "runs", "poses", "pose_scores", "interactions"):
@@ -204,7 +213,9 @@ def test_identity_priority_rekeys_repeated_updates_and_creation_time(db):
     initial = {row["pose_id"]: row for row in sql_rows(db, "poses")}
     changes = [
         pose(0, ligand_id="moved", pose_rank=3, affinity=-9.0),
-        pose(2), pose(3), pose(4),
+        pose(2),
+        pose(3),
+        pose(4),
         pose(0, ligand_id="moved", pose_rank=3, pose_id=None, affinity=-10.0),
         pose(0, ligand_id="moved", pose_rank=3, pose_id="renamed", affinity=-11.0),
     ]
@@ -257,10 +268,13 @@ def test_active_run_stamping_and_retention(db):
 
 def test_reference_nan_typed_values_do_not_erase_existing_values(db):
     rows = [pose(i, ligand_id="shared", pose_rank=i + 1) for i in range(5)]
-    rows[0].update(ligand_metadata={"inchikey": "KEEP"},
-                   receptor_metadata={"pdb_id": "KEEP", "receptor_name": "keep name"})
-    rows[-1].update(ligand_metadata={"inchikey": float("nan")},
-                    receptor_metadata={"pdb_id": float("nan"), "receptor_name": float("nan")})
+    rows[0].update(
+        ligand_metadata={"inchikey": "KEEP"}, receptor_metadata={"pdb_id": "KEEP", "receptor_name": "keep name"}
+    )
+    rows[-1].update(
+        ligand_metadata={"inchikey": float("nan")},
+        receptor_metadata={"pdb_id": float("nan"), "receptor_name": float("nan")},
+    )
     db.insert_many(rows)
     assert sql_rows(db, "ligands")[0]["inchikey"] == "KEEP"
     receptor = sql_rows(db, "receptors")[0]
@@ -426,12 +440,15 @@ def test_interaction_strict_duplicate_rolls_back_and_upsert_updates(db):
     assert len(stored) == 8 and stored[0]["distance"] == 1.125
 
 
-@pytest.mark.parametrize("selector,exception", [
-    ({"pose_db_id": 999999}, KeyError),
-    ({"pose_id": "unknown"}, KeyError),
-    ({"receptor_id": "R", "ligand_id": "missing", "engine": "vina", "pose_rank": 1}, KeyError),
-    ({"receptor_id": "R"}, ValueError),
-])
+@pytest.mark.parametrize(
+    "selector,exception",
+    [
+        ({"pose_db_id": 999999}, KeyError),
+        ({"pose_id": "unknown"}, KeyError),
+        ({"receptor_id": "R", "ligand_id": "missing", "engine": "vina", "pose_rank": 1}, KeyError),
+        ({"receptor_id": "R"}, ValueError),
+    ],
+)
 def test_invalid_interaction_selector_rolls_back_prior_chunks(db, selector, exception):
     db.insert_many([pose(0)])
     invalid = event(8)
@@ -463,10 +480,16 @@ def test_payload_empty_clears_only_when_replacing(db, empty, replace):
 def test_payload_append_updates_matches_preserves_other_events_and_extra_fields(db):
     db.insert_many([pose(0)])
     db.insert_interactions([event(0), event(9)])
-    details = [dict(distance=2.0 + i, angle=130 + i,
-                    indices={"ligand": [i], "protein": [20 + i]},
-                    parent_indices={"ligand": [100 + i], "protein": [200 + i]},
-                    custom_field={"ordinal": i}) for i in range(7)]
+    details = [
+        dict(
+            distance=2.0 + i,
+            angle=130 + i,
+            indices={"ligand": [i], "protein": [20 + i]},
+            parent_indices={"ligand": [100 + i], "protein": [200 + i]},
+            custom_field={"ordinal": i},
+        )
+        for i in range(7)
+    ]
     db.upsert_interaction_payload({"P0": {"HBDonor": {"ASP-2.A": details}}}, replace=False)
     stored = sql_rows(db, "interactions")
     assert len(stored) == 8
@@ -537,20 +560,35 @@ def exercise_differential(database):
     rows[0]["ligand_metadata"] = {"source": "first", "smiles": "OCC", "inchikey": "A"}
     rows[4]["ligand_metadata"] = {"source": "later", "inchikey": "B"}
     database.insert_dataframe(pd.DataFrame(rows), replace=False)
-    database.insert_many([
-        pose(0, ligand_id="moved", pose_rank=3, affinity=-10),
-        pose(8), pose(9),
-        pose(0, ligand_id="moved", pose_rank=3, pose_id=None, affinity=-11),
-    ])
+    database.insert_many(
+        [
+            pose(0, ligand_id="moved", pose_rank=3, affinity=-10),
+            pose(8),
+            pose(9),
+            pose(0, ligand_id="moved", pose_rank=3, pose_id=None, affinity=-11),
+        ]
+    )
     database.insert_interactions([event(i) for i in range(7)] + [event(0, residue_id=None)] * 2)
-    database.upsert_interaction_payload({
-        "P0": {"HBDonor": {"ASP-2.A": [
-            {"distance": 1.5 + i, "angle": 135.5, "indices": {"ligand": [1, 2]},
-             "parent_indices": {"protein": [99]}, "novel_evidence": i}
-            for i in range(5)
-        ]}},
-        "P1": {"Hydrophobic": ["LEU2.A", "VAL3.B"]},
-    }, replace=False)
+    database.upsert_interaction_payload(
+        {
+            "P0": {
+                "HBDonor": {
+                    "ASP-2.A": [
+                        {
+                            "distance": 1.5 + i,
+                            "angle": 135.5,
+                            "indices": {"ligand": [1, 2]},
+                            "parent_indices": {"protein": [99]},
+                            "novel_evidence": i,
+                        }
+                        for i in range(5)
+                    ]
+                }
+            },
+            "P1": {"Hydrophobic": ["LEU2.A", "VAL3.B"]},
+        },
+        replace=False,
+    )
     database.upsert_interaction_payload({"P1": None})
     before = scientific_snapshot(database)
     with pytest.raises(sqlite3.IntegrityError):
@@ -569,9 +607,16 @@ def test_frozen_baseline_payloads_queries_and_reopen_are_identical(tmp_path, bas
             exercise_differential(database)
         with cls(path, create=False, compress_mol=compressed) as database:
             snapshots.append(scientific_snapshot(database))
-            answers.append((database.get_interaction_summary(), database.get_interaction_details(),
-                            database.interaction_fingerprint(mode="count", index_by="pose_id").to_dict(),
-                            database.list_receptors(), database.list_ligands(), database.list_engines()))
+            answers.append(
+                (
+                    database.get_interaction_summary(),
+                    database.get_interaction_details(),
+                    database.interaction_fingerprint(mode="count", index_by="pose_id").to_dict(),
+                    database.list_receptors(),
+                    database.list_ligands(),
+                    database.list_engines(),
+                )
+            )
             assert_integrity(database)
     assert snapshots[0] == snapshots[1]
     assert answers[0] == answers[1]
@@ -594,25 +639,30 @@ def test_candidate_appends_and_updates_frozen_version_two_database(tmp_path, bas
         assert len(sql_rows(database, "interactions")) == 6
         assert_integrity(database)
 
-@pytest.mark.parametrize('case', ['affinity_overflow', 'late_rank_overflow', 'invalid_run'])
+
+@pytest.mark.parametrize("case", ["affinity_overflow", "late_rank_overflow", "invalid_run"])
 def test_prepared_chunk_preserves_first_error(tmp_path, baseline_class, monkeypatch, case):
     from prodock.database import _bulk_poses
-    monkeypatch.setattr(_bulk_poses, 'POSE_BATCH_SIZE', 32)
-    results=[]
+
+    monkeypatch.setattr(_bulk_poses, "POSE_BATCH_SIZE", 32)
+    results = []
     for index, cls in enumerate([baseline_class, PoseDatabase]):
-        with cls(tmp_path / f'error-order-{index}.db') as database:
-            rows=[pose(0),pose(1)]
-            if case=='affinity_overflow':
-                rows[0]['affinity']=2**100;rows[1]['mol']=None
-            elif case=='late_rank_overflow':
-                rows[0]['mol']=None;rows[1]['pose_rank']=2**100
+        with cls(tmp_path / f"error-order-{index}.db") as database:
+            rows = [pose(0), pose(1)]
+            if case == "affinity_overflow":
+                rows[0]["affinity"] = 2**100
+                rows[1]["mol"] = None
+            elif case == "late_rank_overflow":
+                rows[0]["mol"] = None
+                rows[1]["pose_rank"] = 2**100
             else:
-                database._active_run_id=999;rows[1]['mol']=None
+                database._active_run_id = 999
+                rows[1]["mol"] = None
             with pytest.raises(Exception) as error:
-                database.insert_many(rows,replace=False)
+                database.insert_many(rows, replace=False)
             results.append(type(error.value))
-            assert database.count_poses()==0
-            assert list(database.connection.execute('SELECT * FROM ligands'))==[]
+            assert database.count_poses() == 0
+            assert list(database.connection.execute("SELECT * FROM ligands")) == []
     assert results[0] is results[1]
 
 
@@ -664,7 +714,8 @@ def test_dataframe_object_missing_metadata_matches_baseline(tmp_path, baseline_c
     for label, cls in (("baseline", baseline_class), ("current", PoseDatabase)):
         frame = pd.DataFrame([pose(index) for index in range(3)])
         frame["pose_metadata"] = pd.Series(
-            [pd.NA, None, {"direct": "kept"}], dtype=object,
+            [pd.NA, None, {"direct": "kept"}],
+            dtype=object,
         )
         frame["metadata"] = pd.Series(
             [{"fallback": 0}, {"fallback": 1}, {"fallback": "unused"}],
@@ -758,30 +809,35 @@ def test_shared_interaction_graph_json_matches_frozen_baseline(tmp_path, baselin
             metadata = {
                 "first": shared,
                 "again": shared,
-                "tuple": (1, True, None, float("nan"), "é\nquoted\""),
+                "tuple": (1, True, None, float("nan"), 'é\nquoted"'),
                 "keys": {False: "boolean", None: "missing", 1.5: "fraction"},
             }
             if route == "rows":
-                database.insert_interactions([
-                    event(index, ligand_atom_indices=atoms,
-                          protein_atom_indices=(3, 4), metadata=metadata)
-                    for index in range(7)
-                ])
+                database.insert_interactions(
+                    [
+                        event(index, ligand_atom_indices=atoms, protein_atom_indices=(3, 4), metadata=metadata)
+                        for index in range(7)
+                    ]
+                )
             else:
                 events = [
-                    {"indices": {"ligand": atoms, "protein": (3, 4)},
-                     "parent_indices": {"ligand": atoms},
-                     "distance": 2.5 + index / 10, "metadata": metadata}
+                    {
+                        "indices": {"ligand": atoms, "protein": (3, 4)},
+                        "parent_indices": {"ligand": atoms},
+                        "distance": 2.5 + index / 10,
+                        "metadata": metadata,
+                    }
                     for index in range(7)
                 ]
-                database.upsert_interaction_payload({
-                    "P0": {"HBDonor": {"ASP-2.A": events}},
-                    "P1": {"HBDonor": {"ASP-2.A": events}},
-                })
+                database.upsert_interaction_payload(
+                    {
+                        "P0": {"HBDonor": {"ASP-2.A": events}},
+                        "P1": {"HBDonor": {"ASP-2.A": events}},
+                    }
+                )
             stored = sql_rows(database, "interactions")
             assert all("Đặng — 🧪" in row["metadata_json"] for row in stored)
-            assert all('"tuple": [1, true, null, NaN, "é\\nquoted\\\""]'
-                       in row["metadata_json"] for row in stored)
+            assert all('"tuple": [1, true, null, NaN, "é\\nquoted\\""]' in row["metadata_json"] for row in stored)
             assert all(row["protein_atom_indices_json"] == "[3, 4]" for row in stored)
             snapshots.append(scientific_snapshot(database))
             assert_integrity(database)
@@ -800,19 +856,24 @@ def test_custom_payload_conversion_observes_prior_write_and_current_clear(tmp_pa
 
             class Observer:
                 def __str__(self):
-                    observations.append((
-                        len(database.query_interactions(pose_id="P0")),
-                        len(database.query_interactions(pose_id="P1")),
-                    ))
+                    observations.append(
+                        (
+                            len(database.query_interactions(pose_id="P0")),
+                            len(database.query_interactions(pose_id="P1")),
+                        )
+                    )
                     assert observations[-1] == (1, 0)
                     shared.append("after")
                     return "observed"
 
-            database.upsert_interaction_payload({
-                "P0": {"HBDonor": {"ASP-2.A": [{"metadata": {"shared": shared}}]}},
-                "P1": {"HBDonor": {"ASP-2.A": [{"metadata": {"observer": Observer()}}]}},
-                "P2": {"HBDonor": {"ASP-2.A": [{"metadata": {"shared": shared}}]}},
-            }, replace=True)
+            database.upsert_interaction_payload(
+                {
+                    "P0": {"HBDonor": {"ASP-2.A": [{"metadata": {"shared": shared}}]}},
+                    "P1": {"HBDonor": {"ASP-2.A": [{"metadata": {"observer": Observer()}}]}},
+                    "P2": {"HBDonor": {"ASP-2.A": [{"metadata": {"shared": shared}}]}},
+                },
+                replace=True,
+            )
             assert observations == [(1, 0)]
             assert database.query_interactions(pose_id="P0")[0].metadata["shared"] == ["before"]
             assert database.query_interactions(pose_id="P2")[0].metadata["shared"] == ["before", "after"]
@@ -842,10 +903,13 @@ def test_invalid_interaction_graph_rolls_back_like_baseline(tmp_path, baseline_c
                 metadata = {"deep": nested}
                 expected = RecursionError
             with pytest.raises(expected) as error:
-                database.upsert_interaction_payload({
-                    "P0": {"Hydrophobic": ["LEU3.A"]},
-                    "P1": {"HBDonor": {"ASP-2.A": [{"metadata": metadata}]}},
-                }, replace=True)
+                database.upsert_interaction_payload(
+                    {
+                        "P0": {"Hydrophobic": ["LEU3.A"]},
+                        "P1": {"HBDonor": {"ASP-2.A": [{"metadata": metadata}]}},
+                    },
+                    replace=True,
+                )
             errors.append(type(error.value))
             assert scientific_snapshot(database) == before
             assert_integrity(database)
@@ -861,9 +925,11 @@ def test_deep_supported_interaction_metadata_retains_scalar_compatibility(tmp_pa
             nested = {"label": "retained", "indices": (1, 2)}
             for _ in range(200):
                 nested = [nested]
-            database.upsert_interaction_payload({
-                "P0": {"HBDonor": {"ASP-2.A": [{"metadata": {"deep": nested}}]}},
-            })
+            database.upsert_interaction_payload(
+                {
+                    "P0": {"HBDonor": {"ASP-2.A": [{"metadata": {"deep": nested}}]}},
+                }
+            )
             snapshots.append(scientific_snapshot(database))
             assert_integrity(database)
     assert snapshots[0] == snapshots[1]
@@ -890,17 +956,27 @@ def test_streamed_payload_dml_callbacks_follow_prior_event_writes(tmp_path, base
                     count = database.connection.execute("SELECT COUNT(*) FROM interactions").fetchone()[0]
                     observations.append(count)
                     database.connection.execute("INSERT INTO callback_audit VALUES (?, ?)", (self.ordinal, count))
-                    database.connection.execute("UPDATE ligands SET inchikey=? WHERE ligand_id='L0'", (f"callback-{self.ordinal}",))
+                    database.connection.execute(
+                        "UPDATE ligands SET inchikey=? WHERE ligand_id='L0'", (f"callback-{self.ordinal}",)
+                    )
                     return f"seen-{count}"
 
-            payload = {"P0": {"HBDonor": {"ASP-2.A": [
-                {"metadata": {"observer": Observer(index)}, "distance": 2.5 + index / 10}
-                for index in range(8)
-            ]}}}
+            payload = {
+                "P0": {
+                    "HBDonor": {
+                        "ASP-2.A": [
+                            {"metadata": {"observer": Observer(index)}, "distance": 2.5 + index / 10}
+                            for index in range(8)
+                        ]
+                    }
+                }
+            }
             database.upsert_interaction_payload(outer_kind(payload), replace=replace)
             offset = 0 if replace else 1
             assert observations == list(range(offset, offset + 8))
-            actual_audit = [tuple(row) for row in database.connection.execute("SELECT * FROM callback_audit ORDER BY ordinal")]
+            actual_audit = [
+                tuple(row) for row in database.connection.execute("SELECT * FROM callback_audit ORDER BY ordinal")
+            ]
             assert actual_audit == list(enumerate(observations))
             audits.append(actual_audit)
             assert sql_rows(database, "ligands")[0]["inchikey"] == "callback-7"
@@ -921,7 +997,9 @@ def test_streamed_payload_keeps_json_dictionary_snapshot_semantics(tmp_path, bas
                 target = None
 
                 def __str__(self):
-                    observations.append(database.connection.execute("SELECT COUNT(*) FROM interactions").fetchone()[0])
+                    observations.append(
+                        database.connection.execute("SELECT COUNT(*) FROM interactions").fetchone()[0]
+                    )
                     self.target["added_during_encoding"] = "must remain outside this snapshot"
                     return "converted"
 
@@ -934,9 +1012,9 @@ def test_streamed_payload_keeps_json_dictionary_snapshot_semantics(tmp_path, bas
                 return rows
 
             database._flatten_one_pose_interaction_payload = flatten
-            database.upsert_interaction_payload({"P0": {"Hydrophobic": {"LEU3.A": [
-                {"metadata": {"observer": Observer()}} for _ in range(4)
-            ]}}})
+            database.upsert_interaction_payload(
+                {"P0": {"Hydrophobic": {"LEU3.A": [{"metadata": {"observer": Observer()}} for _ in range(4)]}}}
+            )
             assert observations == [0, 1, 2, 3]
             for row in sql_rows(database, "interactions"):
                 assert json.loads(row["metadata_json"]) == {"observer": "converted", "source_format": "detailed"}
@@ -947,7 +1025,8 @@ def test_streamed_payload_keeps_json_dictionary_snapshot_semantics(tmp_path, bas
 @pytest.mark.parametrize("failure", [ValueError, KeyboardInterrupt])
 @pytest.mark.parametrize("caller_finish", ["commit", "rollback"])
 def test_streamed_payload_conversion_failure_rolls_back_and_keeps_caller_transaction(
-        tmp_path, baseline_class, failure, caller_finish):
+    tmp_path, baseline_class, failure, caller_finish
+):
     """A later executemany iterator failure rolls back clears, events and DML."""
     outcomes = []
     for label, cls in (("baseline", baseline_class), ("current", PoseDatabase)):
@@ -964,7 +1043,9 @@ def test_streamed_payload_conversion_failure_rolls_back_and_keeps_caller_transac
                     self.ordinal = ordinal
 
                 def __str__(self):
-                    observations.append(database.connection.execute("SELECT COUNT(*) FROM interactions").fetchone()[0])
+                    observations.append(
+                        database.connection.execute("SELECT COUNT(*) FROM interactions").fetchone()[0]
+                    )
                     database.connection.execute("INSERT INTO callback_audit VALUES (?)", (self.ordinal,))
                     if self.ordinal == 6:
                         raise failure("stop during parameter conversion")
@@ -972,9 +1053,15 @@ def test_streamed_payload_conversion_failure_rolls_back_and_keeps_caller_transac
 
             database.connection.execute("BEGIN")
             with pytest.raises(failure, match="stop during parameter conversion"):
-                database.upsert_interaction_payload({"P0": {"HBDonor": {"ASP-2.A": [
-                    {"metadata": {"observer": Observer(index)}} for index in range(9)
-                ]}}})
+                database.upsert_interaction_payload(
+                    {
+                        "P0": {
+                            "HBDonor": {
+                                "ASP-2.A": [{"metadata": {"observer": Observer(index)}} for index in range(9)]
+                            }
+                        }
+                    }
+                )
             assert observations == list(range(7))
             assert database.connection.in_transaction
             assert scientific_snapshot(database) == before
@@ -1016,9 +1103,9 @@ def test_streamed_first_conversion_precedes_sql_prepare_error(tmp_path, baseline
             database.connection.set_authorizer(authorizer)
             try:
                 with pytest.raises(failure, match="first conversion failed"):
-                    database.upsert_interaction_payload({"P0": {"HBDonor": {"ASP-2.A": [
-                        {"metadata": {"observer": Observer()}}
-                    ]}}}, replace=True)
+                    database.upsert_interaction_payload(
+                        {"P0": {"HBDonor": {"ASP-2.A": [{"metadata": {"observer": Observer()}}]}}}, replace=True
+                    )
             finally:
                 database.connection.set_authorizer(None)
             assert called == ["converted"] and denied == []
@@ -1033,25 +1120,41 @@ def test_streamed_payload_resolution_clear_and_flatten_remain_pose_ordered(tmp_p
     for label, cls in (("baseline", baseline_class), ("current", PoseDatabase)):
         with cls(tmp_path / f"stream-pose-order-{label}.sqlite") as database:
             database.insert_many([pose(0), pose(1)])
-            database.insert_interactions([event(0, pose_id="P0", residue_id="OLD0.A"), event(0, pose_id="P1", residue_id="OLD1.A")])
+            database.insert_interactions(
+                [event(0, pose_id="P0", residue_id="OLD0.A"), event(0, pose_id="P1", residue_id="OLD1.A")]
+            )
             before = scientific_snapshot(database)
             observations = []
 
             class ObservedPayload(UserDict):
                 def items(self):
-                    observations.append(("flatten", len(database.query_interactions(pose_id="P0")),
-                                         len(database.query_interactions(pose_id="P1"))))
+                    observations.append(
+                        (
+                            "flatten",
+                            len(database.query_interactions(pose_id="P0")),
+                            len(database.query_interactions(pose_id="P1")),
+                        )
+                    )
                     return super().items()
 
             class Observer:
                 def __str__(self):
-                    observations.append(("convert", len(database.query_interactions(pose_id="P0")),
-                                         len(database.query_interactions(pose_id="P1"))))
+                    observations.append(
+                        (
+                            "convert",
+                            len(database.query_interactions(pose_id="P0")),
+                            len(database.query_interactions(pose_id="P1")),
+                        )
+                    )
                     return "observed"
 
-            first = ObservedPayload({"HBDonor": {"ASP-2.A": [
-                {"metadata": {"observer": Observer()}}, {"metadata": {"observer": Observer()}}
-            ]}})
+            first = ObservedPayload(
+                {
+                    "HBDonor": {
+                        "ASP-2.A": [{"metadata": {"observer": Observer()}}, {"metadata": {"observer": Observer()}}]
+                    }
+                }
+            )
             # Invalid later pose must not be looked up or cleared in advance.
             with pytest.raises(KeyError, match="Unknown pose_id: missing"):
                 database.upsert_interaction_payload({"P0": first, "missing": object(), "P1": None})
@@ -1104,9 +1207,9 @@ def test_streamed_payload_schema_callbacks_match_baseline(tmp_path, baseline_cla
                     self.ordinal = ordinal
 
                 def __str__(self):
-                    observations.append(database.connection.execute(
-                        "SELECT COUNT(*) FROM interactions"
-                    ).fetchone()[0])
+                    observations.append(
+                        database.connection.execute("SELECT COUNT(*) FROM interactions").fetchone()[0]
+                    )
                     if self.ordinal == 1:
                         database.connection.execute(
                             "CREATE INDEX callback_event_distance ON interactions(distance)"
@@ -1122,9 +1225,9 @@ def test_streamed_payload_schema_callbacks_match_baseline(tmp_path, baseline_cla
                         database.connection.execute("DROP INDEX callback_event_distance")
                     return f"schema-observer-{self.ordinal}"
 
-            payload = {"P0": {"HBDonor": {"ASP-2.A": [
-                {"metadata": {"observer": Observer(index)}} for index in range(8)
-            ]}}}
+            payload = {
+                "P0": {"HBDonor": {"ASP-2.A": [{"metadata": {"observer": Observer(index)}} for index in range(8)]}}
+            }
             if late_failure:
                 with pytest.raises(ValueError, match="late schema callback failure"):
                     database.upsert_interaction_payload(payload, replace=True)
@@ -1134,14 +1237,20 @@ def test_streamed_payload_schema_callbacks_match_baseline(tmp_path, baseline_cla
                 database.upsert_interaction_payload(payload, replace=True)
                 assert observations == list(range(8))
                 assert len(database.query_interactions(pose_id="P0")) == 8
-            audit = [tuple(row) for row in database.connection.execute(
-                "SELECT ordinal FROM callback_audit ORDER BY ordinal"
-            )]
+            audit = [
+                tuple(row)
+                for row in database.connection.execute("SELECT ordinal FROM callback_audit ORDER BY ordinal")
+            ]
             assert audit == ([] if late_failure else [(1,), (2,), (3,)])
-            assert list(database.connection.execute(
-                "SELECT name FROM sqlite_master WHERE name IN "
-                "('callback_event_audit', 'callback_event_distance')"
-            )) == []
+            assert (
+                list(
+                    database.connection.execute(
+                        "SELECT name FROM sqlite_master WHERE name IN "
+                        "('callback_event_audit', 'callback_event_distance')"
+                    )
+                )
+                == []
+            )
             assert not database.connection.in_transaction
             assert_integrity(database)
             outcomes.append((observations, audit, scientific_snapshot(database)))
@@ -1156,9 +1265,7 @@ def test_streamed_geometry_binding_adapters_match_baseline(tmp_path, baseline_cl
         with cls(tmp_path / f"stream-adapter-{label}.sqlite") as database:
             database.insert_many([pose(0)])
             database.insert_interactions([event(0, residue_id="OLD1.A")])
-            database.connection.execute(
-                "CREATE TABLE callback_audit (ordinal INTEGER, field TEXT, seen INTEGER)"
-            )
+            database.connection.execute("CREATE TABLE callback_audit (ordinal INTEGER, field TEXT, seen INTEGER)")
             database.connection.commit()
             before = scientific_snapshot(database)
             observations = []
@@ -1170,22 +1277,24 @@ def test_streamed_geometry_binding_adapters_match_baseline(tmp_path, baseline_cl
 
                 def __conform__(self, protocol):
                     assert protocol is sqlite3.PrepareProtocol
-                    count = database.connection.execute(
-                        "SELECT COUNT(*) FROM interactions"
-                    ).fetchone()[0]
+                    count = database.connection.execute("SELECT COUNT(*) FROM interactions").fetchone()[0]
                     observed = (self.ordinal, self.field, count)
                     observations.append(observed)
-                    database.connection.execute(
-                        "INSERT INTO callback_audit VALUES (?, ?, ?)", observed
-                    )
+                    database.connection.execute("INSERT INTO callback_audit VALUES (?, ?, ?)", observed)
                     if late_failure and self.ordinal == 5 and self.field == "angle":
                         raise ValueError("late geometry adapter failure")
                     return (2.5 if self.field == "distance" else 140.0) + self.ordinal / 10
 
-            payload = {"P0": {"HBDonor": {"ASP-2.A": [
-                {"distance": Geometry(index, "distance"), "angle": Geometry(index, "angle")}
-                for index in range(8)
-            ]}}}
+            payload = {
+                "P0": {
+                    "HBDonor": {
+                        "ASP-2.A": [
+                            {"distance": Geometry(index, "distance"), "angle": Geometry(index, "angle")}
+                            for index in range(8)
+                        ]
+                    }
+                }
+            }
             if late_failure:
                 with pytest.raises(ValueError, match="late geometry adapter failure"):
                     database.upsert_interaction_payload(payload, replace=True)
@@ -1195,12 +1304,18 @@ def test_streamed_geometry_binding_adapters_match_baseline(tmp_path, baseline_cl
                 stored = sql_rows(database, "interactions")
                 assert [row["distance"] for row in stored] == [2.5 + index / 10 for index in range(8)]
                 assert [row["angle"] for row in stored] == [140.0 + index / 10 for index in range(8)]
-            expected = [(index, field, index) for index in range(6 if late_failure else 8)
-                        for field in ("distance", "angle")]
+            expected = [
+                (index, field, index)
+                for index in range(6 if late_failure else 8)
+                for field in ("distance", "angle")
+            ]
             assert observations == expected
-            audit = [tuple(row) for row in database.connection.execute(
-                "SELECT ordinal, field, seen FROM callback_audit ORDER BY rowid"
-            )]
+            audit = [
+                tuple(row)
+                for row in database.connection.execute(
+                    "SELECT ordinal, field, seen FROM callback_audit ORDER BY rowid"
+                )
+            ]
             assert audit == ([] if late_failure else expected)
             assert not database.connection.in_transaction
             assert_integrity(database)

@@ -48,15 +48,11 @@ try:
 
     RDLogger.DisableLog("rdApp.*")
 except Exception as e:
-    raise ImportError(
-        "RDKit is required for prodock.chem.embed: install rdkit from conda-forge"
-    ) from e
+    raise ImportError("RDKit is required for prodock.chem.embed: install rdkit from conda-forge") from e
 
 from prodock.io.logging import get_logger, StructuredAdapter
 
-logger = StructuredAdapter(
-    get_logger("prodock.preprocess.ligand.embed"), {"component": "embed"}
-)
+logger = StructuredAdapter(get_logger("prodock.preprocess.ligand.embed"), {"component": "embed"})
 logger._base_logger = getattr(logger, "_base_logger", getattr(logger, "logger", None))
 
 
@@ -241,9 +237,7 @@ class Embedder:
         logger.info("Embedder: loaded %d SMILES from %s", len(self._smiles), path)
         return self
 
-    def load_smiles_iterable(
-        self, smiles_iter: Iterable[str], sanitize: bool = True
-    ) -> "Embedder":
+    def load_smiles_iterable(self, smiles_iter: Iterable[str], sanitize: bool = True) -> "Embedder":
         """
         Load SMILES from an arbitrary iterable.
 
@@ -384,9 +378,7 @@ class Embedder:
         try:
             setattr(params, attr, value)
         except Exception:
-            logger.debug(
-                "Embedder: could not set param %s on params", attr, exc_info=False
-            )
+            logger.debug("Embedder: could not set param %s on params", attr, exc_info=False)
 
     @staticmethod
     def _configure_params(
@@ -526,9 +518,7 @@ class Embedder:
             try:
                 working = Chem.AddHs(working)
             except Exception:
-                logger.debug(
-                    "Embedder: AddHs failed; using original mol", exc_info=False
-                )
+                logger.debug("Embedder: AddHs failed; using original mol", exc_info=False)
         return working
 
     @staticmethod
@@ -551,9 +541,7 @@ class Embedder:
             logger.debug("Embedder: RemoveAllConformers failed", exc_info=False)
 
     @staticmethod
-    def _embed_single_conf(
-        mol: Chem.Mol, params: AllChem.EmbedParameters, rs: int
-    ) -> bool:
+    def _embed_single_conf(mol: Chem.Mol, params: AllChem.EmbedParameters, rs: int) -> bool:
         """
         Embed a single conformer.
 
@@ -581,11 +569,16 @@ class Embedder:
                 try:
                     res = AllChem.EmbedMolecule(mol, params)
                 except TypeError:
-                    res = AllChem.EmbedMolecule(mol, randomSeed=params.randomSeed,
-                                               useRandomCoords=params.useRandomCoords)
-                attempts.append({"seed": params.randomSeed,
-                                 "use_random_coordinates": params.useRandomCoords,
-                                 "return_code": res})
+                    res = AllChem.EmbedMolecule(
+                        mol, randomSeed=params.randomSeed, useRandomCoords=params.useRandomCoords
+                    )
+                attempts.append(
+                    {
+                        "seed": params.randomSeed,
+                        "use_random_coordinates": params.useRandomCoords,
+                        "return_code": res,
+                    }
+                )
                 if res != -1:
                     return True
             return False
@@ -594,14 +587,13 @@ class Embedder:
             return False
         finally:
             import json
+
             mol.SetProp("_ProDockEmbeddingAttempts", json.dumps(attempts))
             params.randomSeed = original_seed
             params.useRandomCoords = original_random
 
     @staticmethod
-    def _embed_multiple_confs(
-        mol: Chem.Mol, params: AllChem.EmbedParameters, n_confs: int, rs: int = 42
-    ) -> int:
+    def _embed_multiple_confs(mol: Chem.Mol, params: AllChem.EmbedParameters, n_confs: int, rs: int = 42) -> int:
         """
         Embed multiple conformers for a molecule.
 
@@ -621,9 +613,7 @@ class Embedder:
         """
         try:
             try:
-                cids = AllChem.EmbedMultipleConfs(
-                    mol, numConfs=int(n_confs), params=params
-                )
+                cids = AllChem.EmbedMultipleConfs(mol, numConfs=int(n_confs), params=params)
             except TypeError:
                 cids = AllChem.EmbedMultipleConfs(
                     mol,
@@ -775,9 +765,7 @@ class Embedder:
             print(emb.conf_counts)
         """
         if not self._smiles:
-            raise RuntimeError(
-                "No SMILES loaded: call load_smiles_file / load_smiles_iterable first."
-            )
+            raise RuntimeError("No SMILES loaded: call load_smiles_file / load_smiles_iterable first.")
 
         rs = int(random_seed) if random_seed is not None else int(self._seed)
         params = self._build_embed_params(
@@ -807,9 +795,7 @@ class Embedder:
                 logger.debug("Embedder: empty SMILES entry encountered; skipping")
                 continue
 
-            mol, mb, conf_count = self._embed_smiles_one(
-                smi, params, n_confs, add_hs, rs
-            )
+            mol, mb, conf_count = self._embed_smiles_one(smi, params, n_confs, add_hs, rs)
             if mol is None:
                 continue
             out_mols.append(mol)

@@ -96,16 +96,12 @@ class DockGUI:
             options=[("🌞 Light", "light"), ("🌙 Dark", "dark")],
             value="light",
         )
-        self._compact = widgets.Checkbox(
-            value=False, description="Compact layout (1-col)"
-        )
+        self._compact = widgets.Checkbox(value=False, description="Compact layout (1-col)")
         self._title = widgets.HTML(
             "<h2 style='margin:6px 0 0 0;'>Dock Console</h2>"
             "<div style='color:#6b7280;margin-top:-4px;'>MultipleDock</div>"
         )
-        self._btn_help = widgets.Button(
-            description="", icon="question-circle", tooltip="Open help"
-        )
+        self._btn_help = widgets.Button(description="", icon="question-circle", tooltip="Open help")
 
         # Sources / ligands
         self._receptor_path = widgets.Text(
@@ -113,21 +109,15 @@ class DockGUI:
             description="Receptor:",
             placeholder="path/to/receptor.pdbqt or .pdb",
         )
-        self._ligand_dir = widgets.Text(
-            value="", description="Ligand dir:", placeholder="path/to/ligands"
-        )
+        self._ligand_dir = widgets.Text(value="", description="Ligand dir:", placeholder="path/to/ligands")
         self._ligand_list_json = widgets.Textarea(
             value="",
             description="Ligands (JSON):",
             placeholder='["/path/a.pdbqt","/path/b.pdbqt"]',
             layout=widgets.Layout(height="90px"),
         )
-        self._refresh_lig_btn = widgets.Button(
-            description="Refresh ligands", icon="refresh"
-        )
-        self._preview_ligands_btn = widgets.Button(
-            description="Preview found", icon="list"
-        )
+        self._refresh_lig_btn = widgets.Button(description="Refresh ligands", icon="refresh")
+        self._preview_ligands_btn = widgets.Button(description="Preview found", icon="list")
         self._lig_format = widgets.Dropdown(
             options=["pdbqt", "sdf", "mol2", "auto", "any"],
             value="pdbqt",
@@ -147,9 +137,7 @@ class DockGUI:
             value="vina",
             description="Backend:",
         )
-        self._custom_backend = widgets.Text(
-            value="", description="Custom exe:", placeholder="path/to/exe"
-        )
+        self._custom_backend = widgets.Text(value="", description="Custom exe:", placeholder="path/to/exe")
         self._exhaust = widgets.IntSlider(
             value=8,
             min=1,
@@ -178,9 +166,7 @@ class DockGUI:
         self._seed = widgets.IntText(value=0, description="Seed (0 none):")
 
         # Box / autobox
-        self._use_autobox = widgets.Checkbox(
-            value=False, description="Use autobox (Binary only)"
-        )
+        self._use_autobox = widgets.Checkbox(value=False, description="Use autobox (Binary only)")
         self._autobox_ref = widgets.Text(value="", description="Autobox ref:")
         self._autobox_pad = widgets.FloatText(value=4.0, description="Autobox pad:")
         self._center_x = widgets.FloatText(value=0.0, description="center_x:")
@@ -195,22 +181,16 @@ class DockGUI:
             placeholder="Paste Vina center_x/…/size_z here",
             layout=widgets.Layout(height="82px"),
         )
-        self._vina_import_btn = widgets.Button(
-            description="Import → box", icon="sign-in"
-        )
+        self._vina_import_btn = widgets.Button(description="Import → box", icon="sign-in")
 
         # IO & runtime
         self._out_dir = widgets.Text(value="./docked", description="Out dir:")
         self._log_dir = widgets.Text(value="", description="Log dir (opt):")
         self._skip_existing = widgets.Checkbox(value=True, description="Skip existing")
-        self._max_retries = widgets.IntSlider(
-            value=2, min=0, max=10, step=1, description="Max retries:"
-        )
+        self._max_retries = widgets.IntSlider(value=2, min=0, max=10, step=1, description="Max retries:")
         self._backoff = widgets.FloatText(value=1.5, description="Retry backoff:")
         self._timeout = widgets.FloatText(value=0.0, description="Timeout (s, 0=off):")
-        self._verbose = widgets.Dropdown(
-            options=[(0, 0), (1, 1), (2, 2)], value=1, description="Verbosity:"
-        )
+        self._verbose = widgets.Dropdown(options=[(0, 0), (1, 1), (2, 2)], value=1, description="Verbosity:")
 
         # Actions
         self._run_btn = widgets.Button(
@@ -226,12 +206,8 @@ class DockGUI:
         self._write_csv_btn = widgets.Button(
             description="Write summary CSV", icon="save", tooltip="savecfg-shortcut"
         )
-        self._export_report_btn = widgets.Button(
-            description="Export report (HTML)", icon="file"
-        )
-        self._zip_outputs = widgets.Checkbox(
-            value=False, description="Zip outputs with report"
-        )
+        self._export_report_btn = widgets.Button(description="Export report (HTML)", icon="file")
+        self._zip_outputs = widgets.Checkbox(value=False, description="Zip outputs with report")
         self._chunk_size = widgets.IntSlider(
             value=50,
             min=1,
@@ -242,18 +218,12 @@ class DockGUI:
         )
 
         # status/info
-        self._status = widgets.HTML(
-            self._status_bar("Ready. Provide receptor and ligands.", level="warn")
-        )
+        self._status = widgets.HTML(self._status_bar("Ready. Provide receptor and ligands.", level="warn"))
         self._info_panel = widgets.HTML(self._info_block("<i>No run yet.</i>"))
-        self._pbar = widgets.IntProgress(
-            value=0, min=0, max=100, description="Progress"
-        )
+        self._pbar = widgets.IntProgress(value=0, min=0, max=100, description="Progress")
         self._eta = widgets.HTML("<div class='muted'>ETA: —</div>")
         self._ticker = widgets.HTML("<div class='muted'>—</div>")
-        self._filter_box = widgets.Text(
-            value="", placeholder="Filter results (ligand / status / score)..."
-        )
+        self._filter_box = widgets.Text(value="", placeholder="Filter results (ligand / status / score)...")
         self._results_html = widgets.HTML(self._results_table_html([]))
 
         # logs & preview
@@ -261,12 +231,8 @@ class DockGUI:
             layout={"border": "1px solid #ddd", "height": "220px", "overflow": "auto"}
         )
         self._tail_logs = widgets.Checkbox(value=True, description="Tail newest .log")
-        self._preview_top_btn = widgets.Button(
-            description="Preview Top-5 poses", icon="eye"
-        )
-        self._viz_screenshot_btn = widgets.Button(
-            description="Screenshot viewer", icon="camera"
-        )
+        self._preview_top_btn = widgets.Button(description="Preview Top-5 poses", icon="eye")
+        self._viz_screenshot_btn = widgets.Button(description="Screenshot viewer", icon="camera")
         self._viz_out = widgets.Output(
             layout={
                 "border": "1px solid transparent",
@@ -369,9 +335,7 @@ class DockGUI:
             self._on_finish_callbacks.append(callback)
         return self
 
-    def set_discovery(
-        self, ligand_format: str = "pdbqt", filter_glob: str = "*"
-    ) -> "DockGUI":
+    def set_discovery(self, ligand_format: str = "pdbqt", filter_glob: str = "*") -> "DockGUI":
         """
         Set ligand discovery options; returns self.
 
@@ -386,9 +350,7 @@ class DockGUI:
         self._filter_pat.value = filter_glob
         return self
 
-    def set_output(
-        self, out_dir: Union[str, Path], log_dir: Optional[Union[str, Path]] = None
-    ) -> "DockGUI":
+    def set_output(self, out_dir: Union[str, Path], log_dir: Optional[Union[str, Path]] = None) -> "DockGUI":
         """
         Set output and logs directories; returns self.
 
@@ -400,9 +362,7 @@ class DockGUI:
         :rtype: DockGUI
         """
         self._out_dir.value = str(Path(str(out_dir)).expanduser())
-        self._log_dir.value = (
-            "" if log_dir is None else str(Path(str(log_dir)).expanduser())
-        )
+        self._log_dir.value = "" if log_dir is None else str(Path(str(log_dir)).expanduser())
         return self
 
     def run(self) -> "DockGUI":
@@ -426,9 +386,7 @@ class DockGUI:
         """
         try:
             if not self._last_md:
-                self._status.value = self._status_bar(
-                    "Nothing to write — no run yet.", "warn"
-                )
+                self._status.value = self._status_bar("Nothing to write — no run yet.", "warn")
                 return self
             p = self._last_md.write_summary(path)
             with self._log_output:
@@ -480,9 +438,7 @@ class DockGUI:
                         widgets.HTML("<b>Ligands</b>"),
                         self._ligand_dir,
                         self._ligand_list_json,
-                        widgets.HBox(
-                            [self._refresh_lig_btn, self._preview_ligands_btn]
-                        ),
+                        widgets.HBox([self._refresh_lig_btn, self._preview_ligands_btn]),
                         widgets.HTML("<b>Discovery filters</b>"),
                         widgets.HBox([self._lig_format, self._filter_pat]),
                     ]
@@ -493,9 +449,7 @@ class DockGUI:
                 "Backend & Params",
                 widgets.VBox(
                     [
-                        widgets.HBox(
-                            [self._backend, self._custom_backend, self._verbose]
-                        ),
+                        widgets.HBox([self._backend, self._custom_backend, self._verbose]),
                         widgets.HBox([self._exhaust, self._n_poses]),
                         widgets.HBox([self._cpu, self._workers, self._seed]),
                     ]
@@ -534,9 +488,7 @@ class DockGUI:
                     [
                         self._out_dir,
                         self._log_dir,
-                        widgets.HBox(
-                            [self._skip_existing, self._max_retries, self._backoff]
-                        ),
+                        widgets.HBox([self._skip_existing, self._max_retries, self._backoff]),
                         widgets.HBox([self._timeout]),
                         widgets.HBox([self._chunk_size]),
                     ]
@@ -574,9 +526,7 @@ class DockGUI:
                 ]
             )
             progress = widgets.HBox([self._pbar, self._eta])
-            preview_bar = widgets.HBox(
-                [self._preview_top_btn, self._viz_screenshot_btn]
-            )
+            preview_bar = widgets.HBox([self._preview_top_btn, self._viz_screenshot_btn])
 
             right_stack = widgets.VBox(
                 [
@@ -598,16 +548,10 @@ class DockGUI:
                 ]
             )
 
-            self._left_col = widgets.VBox(
-                [self._tabs], layout=widgets.Layout(width="42%", padding="6px")
-            )
-            self._right_col = widgets.VBox(
-                [right_stack], layout=widgets.Layout(width="58%", padding="6px")
-            )
+            self._left_col = widgets.VBox([self._tabs], layout=widgets.Layout(width="42%", padding="6px"))
+            self._right_col = widgets.VBox([right_stack], layout=widgets.Layout(width="58%", padding="6px"))
             self._root = widgets.HBox([self._left_col, self._right_col])
-            self._ui = widgets.VBox(
-                [header, self._root], layout=widgets.Layout(padding="6px")
-            )
+            self._ui = widgets.VBox([header, self._root], layout=widgets.Layout(padding="6px"))
             self._ui.add_class("provis-root")
 
             # apply theme, shortcuts and layout
@@ -646,9 +590,7 @@ class DockGUI:
     def _on_refresh_ligands(self, _btn) -> None:
         try:
             md = self._build_md(dry=True)
-            self._status.value = self._status_bar(
-                f"Found {len(md.ligands)} ligands.", "ok"
-            )
+            self._status.value = self._status_bar(f"Found {len(md.ligands)} ligands.", "ok")
             self._ticker.value = f"<div>Discovered {len(md.ligands)} ligands</div>"
             with self._log_output:
                 clear_output(wait=True)
@@ -703,9 +645,7 @@ class DockGUI:
         self._execute_export_report(bool(self._zip_outputs.value))
 
     def _on_filter_change(self, change: Dict[str, Any]) -> None:
-        self._results_html.value = self._results_table_html(
-            self._agg_results, change.get("value", "")
-        )
+        self._results_html.value = self._results_table_html(self._agg_results, change.get("value", ""))
 
     def _on_tail_toggle(self, change: Dict[str, Any]) -> None:
         if not change.get("value", True):
@@ -722,9 +662,7 @@ class DockGUI:
     # ---------- Orchestration ----------
     def _start_async_run_chunked(self) -> None:
         if self._run_thread and self._run_thread.is_alive():
-            self._status.value = self._status_bar(
-                "A run is already in progress.", "warn"
-            )
+            self._status.value = self._status_bar("A run is already in progress.", "warn")
             return
         try:
             base_md = self._build_md(dry=True)
@@ -745,9 +683,7 @@ class DockGUI:
             self._stop_flag.clear()
             self._pause_flag.clear()
             self._last_md = base_md
-            self._status.value = self._status_bar(
-                "Running docking (chunked, async)…", "warn"
-            )
+            self._status.value = self._status_bar("Running docking (chunked, async)…", "warn")
             self._update_info_panel(base_md, running=True)
 
             # start log tailer if enabled
@@ -761,9 +697,7 @@ class DockGUI:
                     for start in range(0, self._total_ligands, chunk):
                         if self._stop_flag.is_set():
                             break
-                        while (
-                            self._pause_flag.is_set() and not self._stop_flag.is_set()
-                        ):
+                        while self._pause_flag.is_set() and not self._stop_flag.is_set():
                             time.sleep(0.2)
                         # fmt: off
                         batch = ligs[start: start + chunk]
@@ -792,13 +726,9 @@ class DockGUI:
                         rows = list(self._agg_results)
                     if done != last_seen:
                         last_seen = done
-                        self._results_html.value = self._results_table_html(
-                            rows, self._filter_box.value
-                        )
+                        self._results_html.value = self._results_table_html(rows, self._filter_box.value)
                         self._pbar.value = done
-                        self._ticker.value = (
-                            f"<div>Processed {done}/{total} ligands</div>"
-                        )
+                        self._ticker.value = f"<div>Processed {done}/{total} ligands</div>"
                         if self._run_start_ts and done > 0:
                             elapsed = time.time() - self._run_start_ts
                             rate = elapsed / max(1, done)
@@ -889,16 +819,12 @@ class DockGUI:
         Pipeline: PDBQT -> SDF (obabel via `pdbqt_to_sdf`) -> first SDF record -> PDB (obabel) -> render PDB.
         """
         if ProVis is None:
-            self._status.value = self._status_bar(
-                "ProVis not available: cannot preview.", "warn"
-            )
+            self._status.value = self._status_bar("ProVis not available: cannot preview.", "warn")
             return
 
         rows = [r for r in self.results if r.get("out_path")]
         if not rows:
-            self._status.value = self._status_bar(
-                "No completed poses to preview.", "warn"
-            )
+            self._status.value = self._status_bar("No completed poses to preview.", "warn")
             return
 
         # unique per ligand filename, sorted by best_score ascending, take up to 5
@@ -952,9 +878,7 @@ class DockGUI:
                         sdf_tmp = tmp_dir / (outp.stem + "_all.sdf")
                         pdbqt_to_sdf(outp, sdf_tmp, backend="obabel", extra_args=None)
                     except Exception as conv_exc:
-                        print(
-                            f"[warn] pdbqt->sdf conversion failed for {outp.name}: {conv_exc}"
-                        )
+                        print(f"[warn] pdbqt->sdf conversion failed for {outp.name}: {conv_exc}")
                         continue
                     if not sdf_tmp.exists():
                         print(f"[warn] conversion did not produce SDF for {outp.name}")
@@ -973,15 +897,11 @@ class DockGUI:
                         viz.load_ligand_from_text(pdb_text, name=name, fmt="pdb")
                         viz.highlight_ligand(
                             style="stick",
-                            color=self._css_hex_to_threejs(
-                                palette[(i - 1) % len(palette)]
-                            ),
+                            color=self._css_hex_to_threejs(palette[(i - 1) % len(palette)]),
                             radius=0.28,
                         )
                     except Exception as e_pdb:
-                        print(
-                            f"[warn] preview conversion failed for {outp.name}: {e_pdb}"
-                        )
+                        print(f"[warn] preview conversion failed for {outp.name}: {e_pdb}")
 
                 viz.show()
             except Exception as e:
@@ -1004,9 +924,7 @@ class DockGUI:
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
             in_path.unlink(missing_ok=True)
             if res.returncode != 0:
-                raise RuntimeError(
-                    f"obabel failed: {res.returncode} stderr={res.stderr.strip()}"
-                )
+                raise RuntimeError(f"obabel failed: {res.returncode} stderr={res.stderr.strip()}")
             pdb_text = Path(out_path).read_text(encoding="utf-8", errors="replace")
             try:
                 Path(out_path).unlink(missing_ok=True)
@@ -1037,9 +955,7 @@ class DockGUI:
                 cmd = ["obabel", str(p), "-O", out_path]
                 res = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
                 if res.returncode != 0:
-                    raise RuntimeError(
-                        f"obabel receptor conversion failed: {res.stderr.strip()}"
-                    )
+                    raise RuntimeError(f"obabel receptor conversion failed: {res.stderr.strip()}")
                 text = Path(out_path).read_text(encoding="utf-8", errors="replace")
                 try:
                     Path(out_path).unlink(missing_ok=True)
@@ -1073,17 +989,13 @@ class DockGUI:
         })();
         """
         display(Javascript(js))
-        self._status.value = self._status_bar(
-            "Viewer screenshot requested (browser will download).", "ok"
-        )
+        self._status.value = self._status_bar("Viewer screenshot requested (browser will download).", "ok")
 
     # ---------- Export / Report ----------
     def _execute_export_report(self, zip_outputs: bool) -> None:
         try:
             if not self._last_md:
-                self._status.value = self._status_bar(
-                    "Nothing to export — no run yet.", "warn"
-                )
+                self._status.value = self._status_bar("Nothing to export — no run yet.", "warn")
                 return
             csv_path = self._last_md.write_summary(None)
             rows = self.results
@@ -1096,9 +1008,7 @@ class DockGUI:
                 out_dir = Path(self._last_md.out_dir)
                 log_dir = Path(self._last_md.log_dir)
                 zip_path = out_dir / "bundle.zip"
-                with zipfile.ZipFile(
-                    zip_path, "w", compression=zipfile.ZIP_DEFLATED
-                ) as zf:
+                with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                     zf.write(csv_path, arcname=csv_path.name)
                     zf.write(report_path, arcname=report_path.name)
                     for p in out_dir.rglob("*"):
@@ -1122,9 +1032,7 @@ class DockGUI:
                                 zf.write(p, arcname=arc)
                 bundle_msg = f" & bundle → {zip_path}"
 
-            self._status.value = self._status_bar(
-                f"Report → {report_path} & CSV → {csv_path}{bundle_msg}", "ok"
-            )
+            self._status.value = self._status_bar(f"Report → {report_path} & CSV → {csv_path}{bundle_msg}", "ok")
             with self._log_output:
                 clear_output(wait=True)
                 print("Report written:", report_path)
@@ -1135,11 +1043,7 @@ class DockGUI:
     # ---------- Build MultipleDock from GUI state ----------
     def _build_md(self, dry: bool) -> MultipleDock:
         receptor = Path(self._receptor_path.value).expanduser()
-        lig_dir = (
-            Path(self._ligand_dir.value).expanduser()
-            if self._ligand_dir.value.strip()
-            else None
-        )
+        lig_dir = Path(self._ligand_dir.value).expanduser() if self._ligand_dir.value.strip() else None
         lig_json = self._ligand_list_json.value.strip()
         ligs = None
         if lig_json:
@@ -1157,11 +1061,7 @@ class DockGUI:
             backend_spec = exe
 
         use_autobox = bool(self._use_autobox.value)
-        autobox_ref = (
-            Path(self._autobox_ref.value).expanduser()
-            if self._autobox_ref.value.strip()
-            else None
-        )
+        autobox_ref = Path(self._autobox_ref.value).expanduser() if self._autobox_ref.value.strip() else None
         if use_autobox and backend_key == "vina":
             raise RuntimeError("Autobox unsupported by Vina API")
 
@@ -1177,14 +1077,8 @@ class DockGUI:
         )
 
         out_dir = Path(self._out_dir.value).expanduser()
-        log_dir = (
-            Path(self._log_dir.value).expanduser()
-            if self._log_dir.value.strip()
-            else None
-        )
-        timeout = (
-            float(self._timeout.value) if float(self._timeout.value or 0) > 0 else None
-        )
+        log_dir = Path(self._log_dir.value).expanduser() if self._log_dir.value.strip() else None
+        timeout = float(self._timeout.value) if float(self._timeout.value or 0) > 0 else None
         seed = int(self._seed.value) if int(self._seed.value or 0) > 0 else None
 
         md = MultipleDock(
@@ -1270,9 +1164,7 @@ class DockGUI:
 
     def _card(self, title: str, body: widgets.Widget) -> widgets.VBox:
         head = widgets.HTML(f"<h3>{title}</h3>")
-        box = widgets.VBox(
-            [head, body], layout=widgets.Layout(padding="10px 12px", margin="8px 0")
-        )
+        box = widgets.VBox([head, body], layout=widgets.Layout(padding="10px 12px", margin="8px 0"))
         box.add_class("provis-card")
         return box
 
@@ -1285,7 +1177,9 @@ class DockGUI:
         return f"<div style='padding:8px;border-left:4px solid {col};'>{html.escape(text)}</div>"
 
     def _info_block(self, inner: str) -> str:
-        return f"<div style='padding:10px;border:1px dashed #d1d5db;border-radius:6px;margin-top:8px;'>{inner}</div>"
+        return (
+            f"<div style='padding:10px;border:1px dashed #d1d5db;border-radius:6px;margin-top:8px;'>{inner}</div>"
+        )
 
     def _update_info_panel(self, md: Optional[MultipleDock], *, running: bool) -> None:
         if not md:
@@ -1304,9 +1198,7 @@ class DockGUI:
             f"<b>Logs:</b> {log}",
         ]
         if md._use_autobox:
-            bits.append(
-                f"<b>Box:</b> autobox ref={html.escape(str(md._autobox_ref))}, pad={md._autobox_padding}"
-            )
+            bits.append(f"<b>Box:</b> autobox ref={html.escape(str(md._autobox_ref))}, pad={md._autobox_padding}")
         else:
             bits.append(f"<b>Box:</b> center={md._box_center}, size={md._box_size}")
         if running:
@@ -1324,7 +1216,7 @@ class DockGUI:
         filt: List[Dict[str, Any]] = []
         for r in rows:
             if needle_l:
-                hay = f"{r.get('ligand','')} {r.get('status','')} {r.get('best_score','')}".lower()
+                hay = f"{r.get('ligand', '')} {r.get('status', '')} {r.get('best_score', '')}".lower()
                 if needle_l not in hay:
                     continue
             filt.append(r)
@@ -1349,13 +1241,13 @@ class DockGUI:
             body.append(
                 "<tr>"
                 f"<td>{i}</td>"
-                f"<td title='{html.escape(str(r.get('ligand','')))}'>{lig}</td>"
+                f"<td title='{html.escape(str(r.get('ligand', '')))}'>{lig}</td>"
                 f"<td>{best_s}</td>"
                 f"<td>{st}</td>"
-                f"<td>{int(r.get('attempts',0))}</td>"
-                f"<td class='muted'>{html.escape(str(r.get('out_path','')))}</td>"
-                f"<td class='muted'>{html.escape(str(r.get('log_path','')))}</td>"
-                f"<td class='muted'>{html.escape(str(r.get('error','')))}</td>"
+                f"<td>{int(r.get('attempts', 0))}</td>"
+                f"<td class='muted'>{html.escape(str(r.get('out_path', '')))}</td>"
+                f"<td class='muted'>{html.escape(str(r.get('log_path', '')))}</td>"
+                f"<td class='muted'>{html.escape(str(r.get('error', '')))}</td>"
                 "</tr>"
             )
         return head + "".join(body) + "</tbody></table>"
@@ -1458,11 +1350,7 @@ class DockGUI:
     # --- SDF helpers for preview ---
     def _ensure_preview_tmp(self) -> Path:
         """Ensure a temp subdir under out_dir for preview conversions."""
-        base = (
-            Path(self._out_dir.value).expanduser()
-            if self._out_dir.value.strip()
-            else Path.cwd() / "docked"
-        )
+        base = Path(self._out_dir.value).expanduser() if self._out_dir.value.strip() else Path.cwd() / "docked"
         tmp = base / "_preview_tmp"
         tmp.mkdir(parents=True, exist_ok=True)
         return tmp
@@ -1493,9 +1381,7 @@ class DockGUI:
             f"<b>Logs:</b> {html.escape(str(md.log_dir))}",
         ]
         if md._use_autobox:
-            meta.append(
-                f"<b>Autobox:</b> ref={html.escape(str(md._autobox_ref))}, pad={md._autobox_padding}"
-            )
+            meta.append(f"<b>Autobox:</b> ref={html.escape(str(md._autobox_ref))}, pad={md._autobox_padding}")
         else:
             meta.append(f"<b>Box:</b> center={md._box_center}, size={md._box_size}")
         tbl = self._results_table_html(rows)

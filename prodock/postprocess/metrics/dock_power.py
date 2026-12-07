@@ -128,23 +128,15 @@ class DockEvaluator:
         self.engine = engine.lower()
         if self.engine == "rdkit":
             if not _HAS_RDKIT:
-                raise ImportError(
-                    "RDKit backend requested but RDKit is not importable."
-                )
+                raise ImportError("RDKit backend requested but RDKit is not importable.")
         elif self.engine == "openbabel":
             if not _HAS_OPENBABEL:
-                raise ImportError(
-                    "openbabel backend requested but openbabel is not importable."
-                )
+                raise ImportError("openbabel backend requested but openbabel is not importable.")
         elif self.engine == "pymol":
             if not _HAS_PYMOL:
-                raise ImportError(
-                    "pymol backend requested but PyMOL is not importable."
-                )
+                raise ImportError("pymol backend requested but PyMOL is not importable.")
         else:
-            raise ValueError(
-                f"Unknown engine '{engine}'. Supported: rdkit, openbabel, pymol."
-            )
+            raise ValueError(f"Unknown engine '{engine}'. Supported: rdkit, openbabel, pymol.")
 
     # ---------- loaders ----------
     def _load_rdkit(self, obj: MolLike):
@@ -210,9 +202,7 @@ class DockEvaluator:
                 except Exception:
                     pass
                 if mol is None:
-                    raise ValueError(
-                        "openbabel.pybel failed to read converted RDKit SDF"
-                    )
+                    raise ValueError("openbabel.pybel failed to read converted RDKit SDF")
                 return mol.OBMol  # return OBMol
             # else it's a filename or pybel.Molecule
             p = Path(str(obj))
@@ -366,9 +356,7 @@ class DockEvaluator:
                 from rdkit.Chem import rdMolAlign
 
                 if atom_map is not None:
-                    mapping = [
-                        [(probe_idx, ref_idx) for ref_idx, probe_idx in atom_map]
-                    ]
+                    mapping = [[(probe_idx, ref_idx) for ref_idx, probe_idx in atom_map]]
                     return float(rdMolAlign.CalcRMS(probe_m, ref_m, map=mapping))
                 try:
                     probe_m = AllChem.AssignBondOrdersFromTemplate(ref_m, probe_m)
@@ -389,9 +377,7 @@ class DockEvaluator:
 
                     probe_fixed = probe_m
                     try:
-                        probe_fixed = AllChem.AssignBondOrdersFromTemplate(
-                            ref_m, probe_m
-                        )
+                        probe_fixed = AllChem.AssignBondOrdersFromTemplate(ref_m, probe_m)
                     except Exception:
                         pass
                     return float(rdMolAlign.GetBestRMS(probe_fixed, ref_m))
@@ -402,7 +388,9 @@ class DockEvaluator:
                 if atom_map is None:
                     rmsd_val = AllChem.AlignMol(probe_m, ref_m)
                 else:
-                    rmsd_val = AllChem.AlignMol(probe_m, ref_m, atomMap=[(probe_idx, ref_idx) for ref_idx, probe_idx in atom_map])
+                    rmsd_val = AllChem.AlignMol(
+                        probe_m, ref_m, atomMap=[(probe_idx, ref_idx) for ref_idx, probe_idx in atom_map]
+                    )
             except Exception as exc:
                 raise ValueError(f"RDKit alignment failed: {exc}")
             return float(rmsd_val)

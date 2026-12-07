@@ -19,7 +19,17 @@ except Exception:  # pragma: no cover - optional dependency
 
 from .config import BatchConfig, DockRow, ReceptorSpec
 from .pool_control import cancelling_pool, worker_cancellation
-from .runtime import Checkpoint, IdentitySnapshot, atomic_json, compatibility_key, cpu_allocation, gpu_device, gpu_owner, prepare_payload, task_identity
+from .runtime import (
+    Checkpoint,
+    IdentitySnapshot,
+    atomic_json,
+    compatibility_key,
+    cpu_allocation,
+    gpu_device,
+    gpu_owner,
+    prepare_payload,
+    task_identity,
+)
 
 PathLike = Union[str, Path]
 Vec3 = Tuple[float, float, float]
@@ -36,6 +46,7 @@ def prepare_execution_payload(payload, workers, allocation):
     prepared = prepare_payload(payload, workers, allocation)
     if prepared["engine_name"].lower() == "unidock":
         from .unidock import resolve_search_policy
+
         prepared = resolve_search_policy(prepared)
     return prepared
 
@@ -56,8 +67,10 @@ def _snapshot_estimated_costs(
         raise ValueError("estimated_costs must be a mapping keyed by job ID")
     costs = dict(estimated_costs)
     if any(
-        isinstance(value, bool) or not isinstance(value, (int, float))
-        or value <= 0 or (isinstance(value, float) and not math.isfinite(value))
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or value <= 0
+        or (isinstance(value, float) and not math.isfinite(value))
         for value in costs.values()
     ):
         raise ValueError("Each estimated cost must be a positive finite number")
@@ -263,6 +276,7 @@ def worker_process_job_using_singledock(task_dict: Dict[str, Any]) -> Dict[str, 
 def worker_process_batch(payloads: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     if payloads[0]["engine_name"].lower() == "unidock":
         from .unidock import run_task_batch
+
         return run_task_batch(payloads)
     return [worker_process_job_using_singledock(payload) for payload in payloads]
 
@@ -303,13 +317,23 @@ def _run_task(task_dict: Dict[str, Any]) -> Dict[str, Any]:
     """
     if task_dict.get("reuse_cache_dir"):
         from .reuse import run_cached_task
+
         try:
             return run_cached_task(task_dict, _run_task)
         except Exception as exc:
-            return asdict(DockResult(job_id=task_dict["job_id"], receptor_id=task_dict["receptor_id"],
-                                    engine_name=task_dict["engine_name"], ligand_id=task_dict["ligand_id"],
-                                    success=False, error=str(exc), traceback=traceback.format_exc(),
-                                    out_path=task_dict.get("out_path"), log_path=task_dict.get("log_path")))
+            return asdict(
+                DockResult(
+                    job_id=task_dict["job_id"],
+                    receptor_id=task_dict["receptor_id"],
+                    engine_name=task_dict["engine_name"],
+                    ligand_id=task_dict["ligand_id"],
+                    success=False,
+                    error=str(exc),
+                    traceback=traceback.format_exc(),
+                    out_path=task_dict.get("out_path"),
+                    log_path=task_dict.get("log_path"),
+                )
+            )
     start = time.time()
     task = DockTask(**task_dict)
 
@@ -364,7 +388,9 @@ def _run_task(task_dict: Dict[str, Any]) -> Dict[str, Any]:
             if task.timeout is not None:
                 setter = getattr(sd._backend, "set_timeout", None)
                 if not callable(setter):
-                    raise ValueError(f"{task.engine_name} does not support a hard timeout; use a supervised binary backend")
+                    raise ValueError(
+                        f"{task.engine_name} does not support a hard timeout; use a supervised binary backend"
+                    )
                 setter(task.timeout)
             # Private siblings preserve the output extension expected by each
             # engine and keep a failed retry from replacing a valid artifact.
@@ -373,14 +399,18 @@ def _run_task(task_dict: Dict[str, Any]) -> Dict[str, Any]:
                 if target:
                     destination = Path(target)
                     destination.parent.mkdir(parents=True, exist_ok=True)
-                    fd, temporary = tempfile.mkstemp(prefix="." + destination.stem + "-", suffix=destination.suffix, dir=destination.parent)
+                    fd, temporary = tempfile.mkstemp(
+                        prefix="." + destination.stem + "-", suffix=destination.suffix, dir=destination.parent
+                    )
                     os.close(fd)
                     Path(temporary).unlink()
                     staged[key] = temporary
                     setter(temporary)
 
             res = sd.run(exhaustiveness=task.exhaustiveness, n_poses=task.n_poses)
-            if task.out_path and (not Path(staged["out_path"]).is_file() or not Path(staged["out_path"]).stat().st_size):
+            if task.out_path and (
+                not Path(staged["out_path"]).is_file() or not Path(staged["out_path"]).stat().st_size
+            ):
                 raise RuntimeError("Successful docking produced no nonempty pose artifact")
             for key in ("log_path", "out_path"):
                 if key in staged and Path(staged[key]).is_file():
@@ -396,7 +426,12 @@ def _run_task(task_dict: Dict[str, Any]) -> Dict[str, Any]:
                     log_path=task.log_path,
                     called=res.artifacts.called,
                     elapsed=time.time() - start,
-                    metadata={**res.artifacts.metadata, "attempts": attempt, "seed": task.engine_options.get("seed", task.seed), "cpu": task.cpu},
+                    metadata={
+                        **res.artifacts.metadata,
+                        "attempts": attempt,
+                        "seed": task.engine_options.get("seed", task.seed),
+                        "cpu": task.cpu,
+                    },
                 )
             )
         except Exception as exc:  # pragma: no cover - runtime/backend dependent
@@ -422,6 +457,18 @@ def _run_task(task_dict: Dict[str, Any]) -> Dict[str, Any]:
             elapsed=time.time() - start,
         )
     )
+
+
+def _register_task_outputs(task, payload, identities, destinations):
+    if task.job_id in identities:
+        raise ValueError(f"Duplicate docking job_id: {task.job_id!r}")
+    identities.add(task.job_id)
+    for key in ("out_path", "log_path"):
+        if payload.get(key):
+            destination = str(Path(payload[key]).resolve())
+            if destination in destinations:
+                raise ValueError(f"Docking tasks share an output path: {destination}")
+            destinations.add(destination)
 
 
 class BatchDock:
@@ -557,9 +604,7 @@ class BatchDock:
             raise ValueError("gpu_batch_size must be 1, 16, 64 or 256")
         self.gpu_batch_size = gpu_batch_size
 
-    def _default_out_for(
-        self, receptor_id: str, engine_name: str, ligand_id: str
-    ) -> Path:
+    def _default_out_for(self, receptor_id: str, engine_name: str, ligand_id: str) -> Path:
         """
         Build the default output pose path for a task.
 
@@ -581,9 +626,7 @@ class BatchDock:
         """
         return Path("docked") / receptor_id / engine_name / f"{ligand_id}_docked.pdbqt"
 
-    def _default_log_for(
-        self, receptor_id: str, engine_name: str, ligand_id: str
-    ) -> Path:
+    def _default_log_for(self, receptor_id: str, engine_name: str, ligand_id: str) -> Path:
         """
         Build the default log path for a task.
 
@@ -815,11 +858,7 @@ class BatchDock:
                     size=box.size if box else row.size,
                     autobox_ref=row.autobox_ref,
                     autobox_pad=row.autobox_pad,
-                    exhaustiveness=(
-                        row.exhaustiveness
-                        if row.exhaustiveness is not None
-                        else exhaustiveness
-                    ),
+                    exhaustiveness=(row.exhaustiveness if row.exhaustiveness is not None else exhaustiveness),
                     n_poses=row.n_poses if row.n_poses is not None else n_poses,
                     cpu=row.cpu if row.cpu is not None else cpu,
                     seed=row.seed if row.seed is not None else seed,
@@ -884,9 +923,7 @@ class BatchDock:
         tasks: List[DockTask] = []
 
         for item in receptors:
-            receptor = (
-                item if isinstance(item, ReceptorSpec) else ReceptorSpec.from_dict(item)
-            )
+            receptor = item if isinstance(item, ReceptorSpec) else ReceptorSpec.from_dict(item)
             box = receptor.box
 
             for software in receptor.softwares:
@@ -901,12 +938,8 @@ class BatchDock:
                 base_out_dir = software_out_dir or receptor_out_dir
                 base_log_dir = software_log_dir or receptor_log_dir
 
-                append_engine_to_out_base = bool(receptor_out_dir) and not bool(
-                    software_out_dir
-                )
-                append_engine_to_log_base = bool(receptor_log_dir) and not bool(
-                    software_log_dir
-                )
+                append_engine_to_out_base = bool(receptor_out_dir) and not bool(software_out_dir)
+                append_engine_to_log_base = bool(receptor_log_dir) and not bool(software_log_dir)
 
                 for ligand in software.ligands:
                     ligand_id = ligand.id
@@ -942,12 +975,8 @@ class BatchDock:
                             size=box.size if box else None,
                             autobox_ref=receptor.autobox_ref,
                             autobox_pad=receptor.autobox_pad,
-                            exhaustiveness=self._first_not_none(
-                                ligand.exhaustiveness, software.exhaustiveness
-                            ),
-                            n_poses=self._first_not_none(
-                                ligand.n_poses, software.n_poses
-                            ),
+                            exhaustiveness=self._first_not_none(ligand.exhaustiveness, software.exhaustiveness),
+                            n_poses=self._first_not_none(ligand.n_poses, software.n_poses),
                             cpu=self._first_not_none(ligand.cpu, software.cpu),
                             seed=self._first_not_none(ligand.seed, software.seed),
                             executable=software.executable,
@@ -962,6 +991,115 @@ class BatchDock:
                         )
                     )
         return tasks
+
+    def _declare_tasks(self, tasks, allocation, costs):
+        declared_manifest = []
+        prioritize = costs is not None
+        declared_ids, declared_paths = set(), set()
+        for index, task in enumerate(tasks):
+            payload = prepare_execution_payload(asdict(task), self.n_jobs, allocation)
+            if prioritize:
+                engine = payload["engine_name"].lower()
+                if (
+                    engine
+                    not in {
+                        "vina",
+                        "smina",
+                        "qvina",
+                        "qvina-w",
+                        "gnina",
+                        "gnina-1.3.3",
+                        "gnina-1.3.3-fast",
+                        "gnina-1.3.3-default1.0",
+                    }
+                    or gpu_device(payload) is not None
+                ):
+                    raise ValueError("estimated_costs supports only independent CPU tasks")
+            _register_task_outputs(task, payload, declared_ids, declared_paths)
+            declared_manifest.append(
+                {
+                    "index": index,
+                    "job_id": task.job_id,
+                    "ligand_id": task.ligand_id,
+                    "receptor_id": task.receptor_id,
+                    "engine_name": task.engine_name,
+                    "out_path": task.out_path,
+                    "seed": payload["engine_options"].get("seed", task.seed),
+                    "cpu": payload["cpu"],
+                    "status": "pending",
+                }
+            )
+        if prioritize and costs.keys() != declared_ids:
+            raise ValueError("estimated_costs must match the declared task IDs exactly")
+        if self.manifest_path:
+            atomic_json(
+                self.manifest_path,
+                {
+                    "schema": 1,
+                    "declaration_complete": True,
+                    "execution_finalized": False,
+                    "tasks": declared_manifest,
+                },
+            )
+        return declared_manifest
+
+    def _run_parallel_units(self, next_unit, record_unit):
+        limit = self.n_jobs * self.max_pending_per_worker
+        pending: Dict[Any, Any] = {}
+        waiting: List[Any] = []
+        active_devices: set[str] = set()
+        exhausted = False
+        with cancelling_pool(concurrent.futures.ProcessPoolExecutor(max_workers=self.n_jobs)) as pool:
+            while pending or waiting or not exhausted:
+                while not exhausted and len(pending) + len(waiting) < limit:
+                    try:
+                        unit = next_unit()
+                    except StopIteration:
+                        exhausted = True
+                        break
+                    waiting.append(unit)
+                for unit in list(waiting):
+                    device = unit[0][3]
+                    if device is not None and device in active_devices:
+                        continue
+                    future = pool.submit(cancellable_worker_batch, [item[1] for item in unit])
+                    pending[future] = unit
+                    waiting.remove(unit)
+                    if device is not None:
+                        active_devices.add(device)
+                if not pending:
+                    continue
+                done, _ = concurrent.futures.wait(pending, return_when=concurrent.futures.FIRST_COMPLETED)
+                for future in done:
+                    unit = pending.pop(future)
+                    device = unit[0][3]
+                    if device is not None:
+                        active_devices.remove(device)
+                    try:
+                        raw_results = future.result()
+                    except Exception as exc:
+                        raw_results = [
+                            asdict(
+                                DockResult(
+                                    **{
+                                        k: item[1][k]
+                                        for k in (
+                                            "job_id",
+                                            "receptor_id",
+                                            "engine_name",
+                                            "ligand_id",
+                                            "out_path",
+                                            "log_path",
+                                        )
+                                    },
+                                    success=False,
+                                    error=str(exc),
+                                    traceback=traceback.format_exc(),
+                                )
+                            )
+                            for item in unit
+                        ]
+                    record_unit(unit, raw_results)
 
     def run_tasks(
         self,
@@ -1017,42 +1155,16 @@ class BatchDock:
         # completed writes and deliberately interleave with execution.
         declared_manifest = []
         finite_input = type(tasks) in (list, tuple)
-        costs = (self._estimated_costs if estimated_costs is _USE_CONFIGURED_COSTS
-                 else _snapshot_estimated_costs(estimated_costs))
+        costs = (
+            self._estimated_costs
+            if estimated_costs is _USE_CONFIGURED_COSTS
+            else _snapshot_estimated_costs(estimated_costs)
+        )
         prioritize = costs is not None
         if prioritize and (not finite_input or not self.ordered):
             raise ValueError("estimated_costs requires a list or tuple and ordered=True")
         if finite_input:
-            declared_ids, declared_paths = set(), set()
-            for index, task in enumerate(tasks):
-                payload = prepare_execution_payload(asdict(task), self.n_jobs, allocation)
-                if prioritize:
-                    engine = payload["engine_name"].lower()
-                    if engine not in {
-                        "vina", "smina", "qvina", "qvina-w", "gnina", "gnina-1.3.3",
-                        "gnina-1.3.3-fast", "gnina-1.3.3-default1.0",
-                    } or gpu_device(payload) is not None:
-                        raise ValueError("estimated_costs supports only independent CPU tasks")
-                if task.job_id in declared_ids:
-                    raise ValueError(f"Duplicate docking job_id: {task.job_id!r}")
-                declared_ids.add(task.job_id)
-                for key in ("out_path", "log_path"):
-                    if payload.get(key):
-                        destination = str(Path(payload[key]).resolve())
-                        if destination in declared_paths:
-                            raise ValueError(f"Docking tasks share an output path: {destination}")
-                        declared_paths.add(destination)
-                declared_manifest.append({"index": index, "job_id": task.job_id,
-                    "ligand_id": task.ligand_id, "receptor_id": task.receptor_id,
-                    "engine_name": task.engine_name, "out_path": task.out_path,
-                    "seed": payload["engine_options"].get("seed", task.seed),
-                    "cpu": payload["cpu"], "status": "pending"})
-            if prioritize and costs.keys() != declared_ids:
-                raise ValueError("estimated_costs must match the declared task IDs exactly")
-            if self.manifest_path:
-                atomic_json(self.manifest_path, {"schema": 1,
-                    "declaration_complete": True, "execution_finalized": False,
-                    "tasks": declared_manifest})
+            declared_manifest = self._declare_tasks(tasks, allocation, costs)
         journal = Checkpoint(self.checkpoint_path) if self.checkpoint_path else None
         snapshot = IdentitySnapshot() if journal else None
         results: List[Optional[DockResult]] = [None] * len(declared_manifest) if prioritize else []
@@ -1070,27 +1182,30 @@ class BatchDock:
             index, task = next(source)
             payload = prepare_execution_payload(asdict(task), self.n_jobs, allocation)
             if payload["engine_name"].lower() == "unidock":
-                payload["execution_context"] = {**payload.get("execution_context", {}), "gpu_batch_size": self.gpu_batch_size}
-            if task.job_id in identities:
-                raise ValueError(f"Duplicate docking job_id: {task.job_id!r}")
-            identities.add(task.job_id)
-            for key in ("out_path", "log_path"):
-                if payload.get(key):
-                    destination = str(Path(payload[key]).resolve())
-                    if destination in destinations:
-                        raise ValueError(f"Docking tasks share an output path: {destination}")
-                    destinations.add(destination)
+                payload["execution_context"] = {
+                    **payload.get("execution_context", {}),
+                    "gpu_batch_size": self.gpu_batch_size,
+                }
+            _register_task_outputs(task, payload, identities, destinations)
             payload["reuse_cache_dir"] = payload.get("reuse_cache_dir") or self.reuse_cache_dir
             if self.vina_reuse_maps and payload["engine_name"].lower() == "vina":
                 payload["engine_options"] = {**payload["engine_options"], "reuse_maps": True}
             # Validate visibility before launching any GPU process.
             device = gpu_device(payload)
             identity = task_identity(payload, snapshot) if journal else None
-            entry = {"index": index, "job_id": task.job_id, "ligand_id": task.ligand_id,
-                     "receptor_id": task.receptor_id, "engine_name": task.engine_name,
-                     "seed": payload["engine_options"].get("seed", task.seed),
-                     "cpu": payload["cpu"], "device": device, "identity": identity,
-                     "out_path": task.out_path, "status": "pending"}
+            entry = {
+                "index": index,
+                "job_id": task.job_id,
+                "ligand_id": task.ligand_id,
+                "receptor_id": task.receptor_id,
+                "engine_name": task.engine_name,
+                "seed": payload["engine_options"].get("seed", task.seed),
+                "cpu": payload["cpu"],
+                "device": device,
+                "identity": identity,
+                "out_path": task.out_path,
+                "status": "pending",
+            }
             if prioritize:
                 manifest[index] = entry
             else:
@@ -1110,17 +1225,26 @@ class BatchDock:
                 except (RuntimeError, OSError):
                     unchanged = False
                 if not unchanged:
-                    raw = {**raw, "success": False, "error": "Docking inputs or executable changed during execution"}
+                    raw = {
+                        **raw,
+                        "success": False,
+                        "error": "Docking inputs or executable changed during execution",
+                    }
                 journal.put(payload["job_id"], identity, raw)
             result = DockResult(**raw)
             results[index] = result
             completed.append(result)
-            manifest[index].update(status="complete" if result.success else "failed", resumed=resumed,
-                                   error=result.error, elapsed=result.elapsed)
+            manifest[index].update(
+                status="complete" if result.success else "failed",
+                resumed=resumed,
+                error=result.error,
+                elapsed=result.elapsed,
+            )
             if bar is not None:
                 bar.update(1)
 
         lookahead = None
+
         def next_unit():
             nonlocal lookahead
             while True:
@@ -1149,17 +1273,23 @@ class BatchDock:
                 if journal and unit[0][1]["engine_name"].lower() == "unidock":
                     members = [item[1]["job_id"] for item in unit]
                     member_inputs = [str(Path(item[1]["ligand"]).resolve()) for item in unit]
-                    group_identity = hashlib.sha256(json.dumps(
-                        [item[2] for item in unit], separators=(",", ":")).encode()).hexdigest()
+                    group_identity = hashlib.sha256(
+                        json.dumps([item[2] for item in unit], separators=(",", ":")).encode()
+                    ).hexdigest()
                     bound = []
                     for index, payload, _, device in unit:
-                        payload["execution_context"] = {**payload["execution_context"],
+                        payload["execution_context"] = {
+                            **payload["execution_context"],
                             "declared_batch_identity": group_identity,
                             "declared_batch_members": members,
-                            "declared_batch_inputs": member_inputs}
+                            "declared_batch_inputs": member_inputs,
+                        }
                         identity = task_identity(payload, snapshot)
-                        manifest[index].update(identity=identity, declared_batch_identity=group_identity,
-                                               declared_batch_members=members)
+                        manifest[index].update(
+                            identity=identity,
+                            declared_batch_identity=group_identity,
+                            declared_batch_members=members,
+                        )
                         bound.append((index, payload, identity, device))
                     unit = bound
                 pending_unit = []
@@ -1188,43 +1318,7 @@ class BatchDock:
                         break
                     record_unit(unit, worker_process_batch([item[1] for item in unit]))
             else:
-                limit = self.n_jobs * self.max_pending_per_worker
-                pending: Dict[Any, Any] = {}
-                waiting: List[Any] = []
-                active_devices: set[str] = set()
-                exhausted = False
-                with cancelling_pool(concurrent.futures.ProcessPoolExecutor(max_workers=self.n_jobs)) as pool:
-                    while pending or waiting or not exhausted:
-                        while not exhausted and len(pending) + len(waiting) < limit:
-                            try:
-                                unit = next_unit()
-                            except StopIteration:
-                                exhausted = True
-                                break
-                            waiting.append(unit)
-                        for unit in list(waiting):
-                            device = unit[0][3]
-                            if device is not None and device in active_devices:
-                                continue
-                            future = pool.submit(cancellable_worker_batch, [item[1] for item in unit])
-                            pending[future] = unit
-                            waiting.remove(unit)
-                            if device is not None:
-                                active_devices.add(device)
-                        if not pending:
-                            continue
-                        done, _ = concurrent.futures.wait(pending, return_when=concurrent.futures.FIRST_COMPLETED)
-                        for future in done:
-                            unit = pending.pop(future)
-                            device = unit[0][3]
-                            if device is not None:
-                                active_devices.remove(device)
-                            try:
-                                raw_results = future.result()
-                            except Exception as exc:
-                                raw_results = [asdict(DockResult(**{k: item[1][k] for k in ("job_id", "receptor_id", "engine_name", "ligand_id", "out_path", "log_path")},
-                                                        success=False, error=str(exc), traceback=traceback.format_exc())) for item in unit]
-                            record_unit(unit, raw_results)
+                self._run_parallel_units(next_unit, record_unit)
             return [result for result in results if result is not None] if self.ordered else completed
         finally:
             if journal is not None:
@@ -1232,13 +1326,20 @@ class BatchDock:
             if bar is not None:
                 bar.close()
             if self.manifest_path:
-                atomic_json(self.manifest_path, {"schema": 1, "cpu_allocation": allocation,
-                            "declaration_complete": finite_input,
-                            "execution_finalized": True,
-                            "workers": self.n_jobs, "max_pending": self.n_jobs * self.max_pending_per_worker,
-                            "gpu_batch_size": self.gpu_batch_size,
-                            "elapsed_before_manifest_write": time.monotonic() - started,
-                            "tasks": manifest + declared_manifest[len(manifest):]})
+                atomic_json(
+                    self.manifest_path,
+                    {
+                        "schema": 1,
+                        "cpu_allocation": allocation,
+                        "declaration_complete": finite_input,
+                        "execution_finalized": True,
+                        "workers": self.n_jobs,
+                        "max_pending": self.n_jobs * self.max_pending_per_worker,
+                        "gpu_batch_size": self.gpu_batch_size,
+                        "elapsed_before_manifest_write": time.monotonic() - started,
+                        "tasks": manifest + declared_manifest[len(manifest) :],
+                    },
+                )
 
     def run(
         self,
@@ -1303,7 +1404,9 @@ class BatchDock:
 
     @classmethod
     def from_config(
-        cls, config: Union[str, Dict[str, Any], BatchConfig], *,
+        cls,
+        config: Union[str, Dict[str, Any], BatchConfig],
+        *,
         execution_options: Optional[Dict[str, Any]] = None,
     ) -> "BatchDock":
         """
@@ -1332,16 +1435,19 @@ class BatchDock:
         cfg = (
             config
             if isinstance(config, BatchConfig)
-            else (
-                BatchConfig.from_dict(config)
-                if isinstance(config, dict)
-                else BatchConfig.from_file(config)
-            )
+            else (BatchConfig.from_dict(config) if isinstance(config, dict) else BatchConfig.from_file(config))
         )
         options = dict(execution_options or {})
         allowed = {
-            "cpu_budget", "max_pending_per_worker", "checkpoint_path", "resume",
-            "manifest_path", "ordered", "gpu_batch_size", "timeout", "estimated_costs",
+            "cpu_budget",
+            "max_pending_per_worker",
+            "checkpoint_path",
+            "resume",
+            "manifest_path",
+            "ordered",
+            "gpu_batch_size",
+            "timeout",
+            "estimated_costs",
         }
         if set(options) - allowed:
             raise ValueError(f"Unsupported docking execution options: {sorted(set(options) - allowed)}")
@@ -1349,8 +1455,12 @@ class BatchDock:
             if key in options and not isinstance(options[key], bool):
                 raise TypeError(f"{key} must be a boolean")
         timeout = options.pop("timeout", cfg.timeout)
-        if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
-                                    or not math.isfinite(timeout) or timeout <= 0):
+        if timeout is not None and (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout <= 0
+        ):
             raise ValueError("timeout must be finite and positive, or None")
         inst = cls(
             engine=cfg.engine or "vina",
@@ -1366,8 +1476,11 @@ class BatchDock:
 
     @classmethod
     def run_from_config(
-        cls, config: Union[str, Dict[str, Any], BatchConfig], *,
-        reuse_cache_dir: Optional[PathLike] = None, vina_reuse_maps: bool = False,
+        cls,
+        config: Union[str, Dict[str, Any], BatchConfig],
+        *,
+        reuse_cache_dir: Optional[PathLike] = None,
+        vina_reuse_maps: bool = False,
         execution_options: Optional[Dict[str, Any]] = None,
     ) -> List[DockResult]:
         """
@@ -1398,11 +1511,7 @@ class BatchDock:
         cfg = (
             config
             if isinstance(config, BatchConfig)
-            else (
-                BatchConfig.from_dict(config)
-                if isinstance(config, dict)
-                else BatchConfig.from_file(config)
-            )
+            else (BatchConfig.from_dict(config) if isinstance(config, dict) else BatchConfig.from_file(config))
         )
         inst = cls.from_config(cfg, execution_options=execution_options)
         inst.reuse_cache_dir = str(Path(reuse_cache_dir).resolve()) if reuse_cache_dir else None

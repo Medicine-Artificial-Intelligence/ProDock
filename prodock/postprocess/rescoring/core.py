@@ -150,11 +150,7 @@ def _potential(log, backend="korp_pl"):
     label = "energy" if backend == "korp_pl" else "score"
     counts = re.findall(r"^\s*Number of decoys:\s*(\d+)\s*$", log, re.M)
     records = re.findall(r"^\s*model\b[^\n]*", log, re.M)
-    match = (
-        re.fullmatch(rf"\s*model\s+0\s*,\s*{label}\s*=\s*(\S+)\s*", records[0])
-        if len(records) == 1
-        else None
-    )
+    match = re.fullmatch(rf"\s*model\s+0\s*,\s*{label}\s*=\s*(\S+)\s*", records[0]) if len(records) == 1 else None
     if counts != ["1"] or match is None:
         raise RescoringError("Expected one decoy and one model 0 potential record")
     return _number(match.group(1), label)
@@ -183,9 +179,7 @@ def _protein_pdb(path):
             raise RescoringError("Nonfinite receptor PDB coordinates")
         residues.setdefault(line[21:27], set()).add(line[12:16].strip())
     if not any({"N", "CA", "C"} <= atoms for atoms in residues.values()):
-        raise RescoringError(
-            "Receptor PDB requires protein ATOM records with N/CA/C backbone"
-        )
+        raise RescoringError("Receptor PDB requires protein ATOM records with N/CA/C backbone")
 
 
 def _rfscore(path, pose_id):
@@ -216,10 +210,7 @@ def _validate_poses(poses):
     for mol in frame.mol:
         if mol is None or not mol.GetNumHeavyAtoms() or mol.GetNumConformers() != 1:
             raise ValueError("Each pose requires heavy atoms and exactly one conformer")
-        if (
-            not mol.GetConformer().Is3D()
-            or not np.isfinite(mol.GetConformer().GetPositions()).all()
-        ):
+        if not mol.GetConformer().Is3D() or not np.isfinite(mol.GetConformer().GetPositions()).all():
             raise ValueError("Coordinates must be finite and marked 3D")
     return frame
 
@@ -238,9 +229,7 @@ def _rank(scores, pool_engines):
         if not group.status.eq("ok").all():
             continue
         direction = group.direction.iloc[0]
-        ordered = group.sort_values(
-            ["score", "pose_id"], ascending=[direction == "min", True]
-        )
+        ordered = group.sort_values(["score", "pose_id"], ascending=[direction == "min", True])
         frame.loc[ordered.index, "rank"] = range(1, len(ordered) + 1)
     return frame
 
@@ -270,16 +259,11 @@ def rank_consensus(scores, *, methods, pool_engines=False, weights=None):
         ids = sorted(group.pose_id.unique())
         if selected.duplicated(["pose_id", "method"]).any():
             raise ValueError("Duplicate pose/method score")
-        if (
-            len(selected) != len(ids) * len(methods)
-            or not selected.status.eq("ok").all()
-        ):
+        if len(selected) != len(ids) * len(methods) or not selected.status.eq("ok").all():
             raise RescoringError("Consensus refuses incomplete or failed method groups")
         totals = pd.Series(0.0, index=ids)
         for method in methods:
-            values = (
-                selected[selected.method == method].set_index("pose_id").reindex(ids)
-            )
+            values = selected[selected.method == method].set_index("pose_id").reindex(ids)
             if values.direction.nunique() != 1 or values.direction.iloc[0] not in {
                 "min",
                 "max",
@@ -288,27 +272,21 @@ def rank_consensus(scores, *, methods, pool_engines=False, weights=None):
             numeric = pd.to_numeric(values.score, errors="raise")
             if not np.isfinite(numeric).all():
                 raise RescoringError("Nonfinite consensus input")
-            ranks = numeric.rank(
-                method="average", ascending=values.direction.iloc[0] == "min"
-            )
+            ranks = numeric.rank(method="average", ascending=values.direction.iloc[0] == "min")
             normalized = (ranks - 1) / max(len(ids) - 1, 1)
             totals += weights[method] * normalized
         totals /= sum(weights.values())
         ordered = sorted(ids, key=lambda pid: (totals[pid], pid))
         for rank, pid in enumerate(ordered, 1):
             row = group[group.pose_id == pid].iloc[0]
-            output.append(
-                {
-                    **{g: row[g] for g in groups},
-                    "pose_id": pid,
-                    "consensus_score": float(totals[pid]),
-                    "consensus_rank": rank,
-                }
-            )
+            output.append({
+                **{g: row[g] for g in groups},
+                "pose_id": pid,
+                "consensus_score": float(totals[pid]),
+                "consensus_rank": rank,
+            })
     result = pd.DataFrame(output)
-    result.attrs["consensus"] = dict(
-        methods=methods, weights=weights, pool_engines=pool_engines
-    )
+    result.attrs["consensus"] = dict(methods=methods, weights=weights, pool_engines=pool_engines)
     return result
 
 
@@ -323,12 +301,8 @@ class RescoringResult:
             raise ValueError("n must be a positive integer")
         if method not in set(self.scores.method):
             raise ValueError(f"Method not present: {method}")
-        selected = self.scores[
-            (self.scores.method == method) & (self.scores["rank"] <= n)
-        ]
-        return selected.merge(
-            self.poses, on="pose_id", suffixes=("_rescore", ""), validate="one_to_one"
-        )
+        selected = self.scores[(self.scores.method == method) & (self.scores["rank"] <= n)]
+        return selected.merge(self.poses, on="pose_id", suffixes=("_rescore", ""), validate="one_to_one")
 
     def consensus(self, methods, *, weights=None):
         return rank_consensus(
@@ -348,9 +322,7 @@ class RescoringResult:
             staged = Path(temporary) / "results"
             staged.mkdir()
             self.scores.to_csv(staged / "scores.csv", index=False)
-            self.poses.drop(columns="mol").to_csv(
-                staged / "pose_metadata.csv", index=False
-            )
+            self.poses.drop(columns="mol").to_csv(staged / "pose_metadata.csv", index=False)
             if consensus is not None:
                 consensus.to_csv(staged / "consensus.csv", index=False)
             export_provenance = dict(self.provenance)
@@ -411,9 +383,7 @@ class RescoringPipeline:
             raise ValueError("cpu must be a positive integer")
         if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2**31:
             raise ValueError("Invalid seed")
-        if cnn is not None and (
-            not isinstance(cnn, str) or not cnn or cnn.startswith("-")
-        ):
+        if cnn is not None and (not isinstance(cnn, str) or not cnn or cnn.startswith("-")):
             raise ValueError("cnn must be a built-in model/ensemble name")
         self.gpu_device = _gpu_options(gpu, gpu_device)
         if gpu and not any(_METHODS[m].backend == "gnina" for m in self.methods):
@@ -460,9 +430,7 @@ class RescoringPipeline:
         backend = _METHODS[method].backend
         if backend == "empirical":
             backend = (
-                "smina"
-                if "smina" in self.executables
-                else "gnina" if "gnina" in self.executables else "smina"
+                "smina" if "smina" in self.executables else "gnina" if "gnina" in self.executables else "smina"
             )
         return backend
 
@@ -515,9 +483,7 @@ class RescoringPipeline:
                     not line.strip()
                     or line.startswith("#")
                     or re.fullmatch(r"Number of decoys:\s*1\s*", line)
-                    or re.fullmatch(
-                        r"model\s+0\s*,\s*(?:energy|score)\s*=\s*\S+\s*", line
-                    )
+                    or re.fullmatch(r"model\s+0\s*,\s*(?:energy|score)\s*=\s*\S+\s*", line)
                     for line in proc.stdout.splitlines()
                 )
             except RescoringError:
@@ -525,17 +491,13 @@ class RescoringPipeline:
         if compatible_exit:
             evidence["exit_compatibility"] = "verified_sha256_single_potential_record"
         if proc.returncode and not compatible_exit:
-            error = RescoringError(
-                f"Exit {proc.returncode}: {proc.stderr[-1500:]} {proc.stdout[-1500:]}"
-            )
+            error = RescoringError(f"Exit {proc.returncode}: {proc.stderr[-1500:]} {proc.stdout[-1500:]}")
             error.evidence = evidence
             raise error
         return proc.stdout, evidence
 
     def _mol2(self, mol, sdf, target, executable, work):
-        _, log = self._run(
-            [executable, "-isdf", str(sdf), "-omol2", "-O", str(target)], work
-        )
+        _, log = self._run([executable, "-isdf", str(sdf), "-omol2", "-O", str(target)], work)
         converted = Chem.MolFromMol2File(str(target), sanitize=False, removeHs=False)
         if converted is None:
             raise RescoringError("Cannot validate converted MOL2")
@@ -553,19 +515,10 @@ class RescoringPipeline:
 
         a, b = heavy(mol), heavy(converted)
         if a[:2] != b[:2] or not np.allclose(a[2], b[2], atol=0.00011, rtol=0):
-            raise RescoringError(
-                "MOL2 conversion changed heavy-atom identity, connectivity or coordinates"
-            )
+            raise RescoringError("MOL2 conversion changed heavy-atom identity, connectivity or coordinates")
         return log
 
-    def rescore(self, poses, receptors, *, pool_engines=False):
-        """Score a DataFrame. receptors[id] is a path or {'pdb':..., 'pdbqt':...}.
-
-        KORP/Convex need prepared PDB; GNINA/Smina/LinF9 accept PDB/PDBQT.
-        Original molecules and score columns are returned unmodified. The score
-        table is long-form (pose_id, method, score, rank, status, error).
-        """
-        frame = _validate_poses(poses)
+    def _resolve_backends(self):
         keys = {self._backend(m) for m in self.methods}
         if keys & {"korp_pl", "convex_pl"}:
             keys.add("obabel")
@@ -577,8 +530,12 @@ class RescoringPipeline:
                 if self.on_error == "raise":
                     raise
                 missing[key] = str(exc)
+        return paths, missing
+
+    @staticmethod
+    def _receptor_paths(receptor_ids, receptors):
         raw = {}
-        for rid in frame.receptor_id.unique():
+        for rid in receptor_ids:
             spec = receptors[rid]
             if isinstance(spec, (str, Path)):
                 spec = {Path(spec).suffix.lower().lstrip("."): spec}
@@ -588,7 +545,20 @@ class RescoringPipeline:
             for fmt, p in raw[rid].items():
                 if not p.is_file() or p.suffix.lower() != "." + fmt:
                     raise ValueError(f"Invalid receptor: {p}")
+        return raw
+
+    def rescore(self, poses, receptors, *, pool_engines=False):
+        """Score a DataFrame. receptors[id] is a path or {'pdb':..., 'pdbqt':...}.
+
+        KORP/Convex need prepared PDB; GNINA/Smina/LinF9 accept PDB/PDBQT.
+        Original molecules and score columns are returned unmodified. The score
+        table is long-form (pose_id, method, score, rank, status, error).
+        """
+        frame = _validate_poses(poses)
+        paths, missing = self._resolve_backends()
+        raw = self._receptor_paths(frame.receptor_id.unique(), receptors)
         from prodock.postprocess._execution_identity import ExecutableIdentity
+
         gnina_identity = ExecutableIdentity(paths["gnina"]) if "gnina" in paths else None
         provenance = dict(
             run_id=uuid.uuid4().hex,
@@ -607,8 +577,10 @@ class RescoringPipeline:
                 gnina_batch_size=self.gnina_batch_size,
                 reuse_cache_dir=str(self.reuse_cache_dir) if self.reuse_cache_dir else None,
             ),
-            executables={k: dict(path=p, sha256=gnina_identity.sha256 if k == "gnina" else _sha256(p))
-                         for k, p in paths.items()},
+            executables={
+                k: dict(path=p, sha256=gnina_identity.sha256 if k == "gnina" else _sha256(p))
+                for k, p in paths.items()
+            },
             missing_dependencies=missing,
             receptors={},
             poses={},
@@ -632,20 +604,31 @@ class RescoringPipeline:
                     if _sha256(target) != digest:
                         raise RescoringError("Receptor changed during snapshot")
                     snapshots[rid][fmt] = target
-                    provenance["receptors"][rid][fmt] = dict(
-                        path=str(path), sha256=digest
-                    )
+                    provenance["receptors"][rid][fmt] = dict(path=str(path), sha256=digest)
             batched_scores, batch_error = None, None
-            if (self.gnina_batch_size > 1 or self.reuse_cache_dir) and any(_METHODS[m].backend == "gnina" for m in self.methods) and "gnina" not in missing:
+            if (
+                (self.gnina_batch_size > 1 or self.reuse_cache_dir)
+                and any(_METHODS[m].backend == "gnina" for m in self.methods)
+                and "gnina" not in missing
+            ):
                 from prodock.postprocess.gnina_rescore import GninaRescorer
                 from prodock.postprocess.gnina_batch import score_rows
-                scorer = GninaRescorer(paths["gnina"], cnn=self.cnn, cpu=self.cpu,
-                                      seed=self.seed, gpu=self.gpu, gpu_device=self.gpu_device,
-                                      timeout=self.timeout, batch_size=self.gnina_batch_size,
-                                      reuse_cache_dir=self.reuse_cache_dir)
+
+                scorer = GninaRescorer(
+                    paths["gnina"],
+                    cnn=self.cnn,
+                    cpu=self.cpu,
+                    seed=self.seed,
+                    gpu=self.gpu,
+                    gpu_device=self.gpu_device,
+                    timeout=self.timeout,
+                    batch_size=self.gnina_batch_size,
+                    reuse_cache_dir=self.reuse_cache_dir,
+                )
                 try:
                     batched_scores, batch_details, batch_calls = score_rows(
-                        scorer, frame.to_dict("records"),
+                        scorer,
+                        frame.to_dict("records"),
                         {rid: formats.get("pdbqt", formats.get("pdb")) for rid, formats in snapshots.items()},
                         _executable_identity=gnina_identity,
                     )
@@ -665,9 +648,7 @@ class RescoringPipeline:
                 )
                 with Chem.SDWriter(str(sdf)) as writer:
                     writer.write(mol)
-                provenance["poses"][row["pose_id"]] = dict(
-                    input_sdf_sha256=_sha256(sdf)
-                )
+                provenance["poses"][row["pose_id"]] = dict(input_sdf_sha256=_sha256(sdf))
                 cnn_cache = batched_scores.get(row["pose_id"]) if batched_scores is not None else None
                 cnn_error, mol2_ready = batch_error, False
                 for method in self.methods:
@@ -691,9 +672,7 @@ class RescoringPipeline:
                         formats = snapshots[row["receptor_id"]]
                         if backend in {"korp_pl", "convex_pl"}:
                             if "pdb" not in formats:
-                                raise RescoringError(
-                                    f"{method} requires prepared receptor PDB"
-                                )
+                                raise RescoringError(f"{method} requires prepared receptor PDB")
                             if "obabel" in missing:
                                 raise RescoringError(missing["obabel"])
                             receptor = formats["pdb"]
@@ -770,9 +749,7 @@ class RescoringPipeline:
                             if backend == "gnina":
                                 cmd += ["--cnn_scoring", "none", "--no_gpu"]
                             stdout, log = self._run(cmd, work)
-                            provenance["calls"].append(
-                                dict(pose_id=row["pose_id"], method=method, **log)
-                            )
+                            provenance["calls"].append(dict(pose_id=row["pose_id"], method=method, **log))
                             value = _energy(stdout)
                         elif backend in {"korp_pl", "convex_pl"}:
                             cmd = [
@@ -785,12 +762,8 @@ class RescoringPipeline:
                             ]
                             if method == "convex_plr":
                                 cmd.append("--regscore")
-                            stdout, log = self._run(
-                                cmd, work, potential_backend=backend
-                            )
-                            provenance["calls"].append(
-                                dict(pose_id=row["pose_id"], method=method, **log)
-                            )
+                            stdout, log = self._run(cmd, work, potential_backend=backend)
+                            provenance["calls"].append(dict(pose_id=row["pose_id"], method=method, **log))
                             value = _potential(stdout, backend)
                         elif backend == "rfscorevs":
                             output = work / f"rf-{pose_index}.csv"
@@ -805,9 +778,7 @@ class RescoringPipeline:
                                 str(self.cpu),
                             ]
                             _, log = self._run(cmd, work)
-                            provenance["calls"].append(
-                                dict(pose_id=row["pose_id"], method=method, **log)
-                            )
+                            provenance["calls"].append(dict(pose_id=row["pose_id"], method=method, **log))
                             value = _rfscore(output, row["pose_id"])
                         else:
                             raise RescoringError(f"Unsupported backend {backend}")
@@ -822,9 +793,7 @@ class RescoringPipeline:
                                 )
                             )
                         if self.on_error == "raise":
-                            raise RescoringError(
-                                f"{row['pose_id']} / {method}: {exc}"
-                            ) from exc
+                            raise RescoringError(f"{row['pose_id']} / {method}: {exc}") from exc
                         record["error"] = str(exc)
                     records.append(record)
         for key, path in paths.items():
@@ -833,9 +802,7 @@ class RescoringPipeline:
                 continue
             if _sha256(path) != provenance["executables"][key]["sha256"]:
                 raise RescoringError(f"Executable changed during scoring: {key}")
-        result = RescoringResult(
-            frame, _rank(pd.DataFrame(records), pool_engines), provenance
-        )
+        result = RescoringResult(frame, _rank(pd.DataFrame(records), pool_engines), provenance)
         return result
 
     def rescore_database(self, database, receptors, *, pool_engines=False, **filters):
@@ -852,7 +819,8 @@ class RescoringPipeline:
                 p.pose_db_id: tuple(
                     tuple(r)
                     for r in database.connection.execute(
-                        "SELECT p.*,s.* FROM poses p LEFT JOIN pose_scores s ON p.pose_db_id=s.pose_db_id WHERE p.pose_db_id=?",
+                        "SELECT p.*,s.* FROM poses p LEFT JOIN pose_scores s ON p.pose_db_id=s.pose_db_id WHERE"
+                        " p.pose_db_id=?",
                         (p.pose_db_id,),
                     )
                 )
@@ -862,25 +830,22 @@ class RescoringPipeline:
         with database._transaction():
             poses = database.query_poses(**filters)
             before = snapshot()
-        frame = pd.DataFrame(
-            [
-                dict(
-                    pose_id=p.pose_key,
-                    pose_db_id=p.pose_db_id,
-                    receptor_id=p.receptor_id,
-                    ligand_id=p.ligand_id,
-                    engine=p.engine,
-                    pose_rank=p.pose_rank,
-                    affinity=p.affinity,
-                    mol=p.mol,
-                )
-                for p in poses
-            ]
-        )
+        frame = pd.DataFrame([
+            dict(
+                pose_id=p.pose_key,
+                pose_db_id=p.pose_db_id,
+                receptor_id=p.receptor_id,
+                ligand_id=p.ligand_id,
+                engine=p.engine,
+                pose_rank=p.pose_rank,
+                affinity=p.affinity,
+                mol=p.mol,
+            )
+            for p in poses
+        ])
         result = self.rescore(frame, receptors, pool_engines=pool_engines)
         result.provenance["database_source_sha256"] = {
-            str(k): hashlib.sha256(repr(v).encode()).hexdigest()
-            for k, v in before.items()
+            str(k): hashlib.sha256(repr(v).encode()).hexdigest() for k, v in before.items()
         }
         ids = dict(zip(frame.pose_id, frame.pose_db_id))
         run_id = result.provenance["run_id"]

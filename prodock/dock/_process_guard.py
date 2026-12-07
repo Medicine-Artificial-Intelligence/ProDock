@@ -6,6 +6,7 @@ proven through live owned parent handles are registered, and all signaling uses
 pidfds, never numeric PIDs or guessed process groups. A caller pidfd plus a
 private pipe cover both caller death and explicit cancellation.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -32,14 +33,16 @@ def _pidfd_libc():
     unsigned flags, and a nullable siginfo_t pointer. No syscall is issued by
     discovery. Actual availability/semantics require the Linux control suite.
     """
-    if not sys.platform.startswith('linux'):
+    if not sys.platform.startswith("linux"):
         return None
     try:
         library = ctypes.CDLL(None, use_errno=True)
     except OSError:
         return None
-    signatures = {'pidfd_open': [ctypes.c_int, ctypes.c_uint],
-                  'pidfd_send_signal': [ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint]}
+    signatures = {
+        "pidfd_open": [ctypes.c_int, ctypes.c_uint],
+        "pidfd_send_signal": [ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint],
+    }
     for name, arguments in signatures.items():
         function = getattr(library, name, None)
         if function is not None:
@@ -49,41 +52,41 @@ def _pidfd_libc():
 
 
 def _pidfd_function(name):
-    if not sys.platform.startswith('linux'):
-        return None, 'unavailable'
-    module = os if name == 'pidfd_open' else signal
+    if not sys.platform.startswith("linux"):
+        return None, "unavailable"
+    module = os if name == "pidfd_open" else signal
     function = getattr(module, name, None)
     if callable(function):
-        return function, 'python'
+        return function, "python"
     library = _pidfd_libc()
     function = getattr(library, name, None) if library is not None else None
-    return (function, 'libc') if callable(function) else (None, 'unavailable')
+    return (function, "libc") if callable(function) else (None, "unavailable")
 
 
 def pidfd_backend():
     """Discovery metadata, never proof that kernel operations are qualified."""
-    return {name: _pidfd_function(name)[1] for name in ('pidfd_open', 'pidfd_send_signal')}
+    return {name: _pidfd_function(name)[1] for name in ("pidfd_open", "pidfd_send_signal")}
 
 
 def require_pidfds():
-    if 'unavailable' in pidfd_backend().values():
-        raise RuntimeError('Strict descendants require Linux pidfds via Python or named libc functions')
+    if "unavailable" in pidfd_backend().values():
+        raise RuntimeError("Strict descendants require Linux pidfds via Python or named libc functions")
 
 
 def _c_int(value, *, minimum):
     value = operator.index(value)
     if not minimum <= value <= 2147483647:
-        raise ValueError('pidfd argument is outside the nonnegative Linux int range')
+        raise ValueError("pidfd argument is outside the nonnegative Linux int range")
     return value
 
 
 def open_pidfd(pid):
     pid = _c_int(pid, minimum=1)
-    function, backend = _pidfd_function('pidfd_open')
+    function, backend = _pidfd_function("pidfd_open")
     if function is None:
-        raise RuntimeError('Linux pidfds are unavailable; numeric PID fallback is forbidden')
+        raise RuntimeError("Linux pidfds are unavailable; numeric PID fallback is forbidden")
     result = function(pid, 0)
-    if backend == 'libc' and result == -1:
+    if backend == "libc" and result == -1:
         code = ctypes.get_errno()
         raise OSError(code, os.strerror(code))
     return result
@@ -91,12 +94,12 @@ def open_pidfd(pid):
 
 def send_pidfd(fd, sig):
     fd, sig = _c_int(fd, minimum=0), _c_int(sig, minimum=0)
-    function, backend = _pidfd_function('pidfd_send_signal')
+    function, backend = _pidfd_function("pidfd_send_signal")
     if function is None:
-        raise RuntimeError('Linux pidfds are unavailable; numeric PID fallback is forbidden')
+        raise RuntimeError("Linux pidfds are unavailable; numeric PID fallback is forbidden")
     # NULL siginfo and zero flags retain single-process pidfd signaling.
     result = function(fd, sig, None, 0)
-    if backend == 'libc' and result == -1:
+    if backend == "libc" and result == -1:
         code = ctypes.get_errno()
         raise OSError(code, os.strerror(code))
 
@@ -108,14 +111,14 @@ def exited(fd):
 def process_parent(pid):
     # comm can contain spaces and parentheses; fields after its final ')' are
     # state, ppid, ... . Opening a pidfd before this read pins the signaled task.
-    return int((Path('/proc') / str(pid) / 'stat').read_text().rsplit(')', 1)[1].split()[1])
+    return int((Path("/proc") / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()[1])
 
 
 def children(pid):
     result = set()
-    for task in (Path('/proc') / str(pid) / 'task').iterdir():
+    for task in (Path("/proc") / str(pid) / "task").iterdir():
         try:
-            result.update(int(value) for value in (task / 'children').read_text().split())
+            result.update(int(value) for value in (task / "children").read_text().split())
         except (FileNotFoundError, ProcessLookupError):
             pass
     return result
@@ -143,14 +146,15 @@ class OwnedTree:
         soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
         self.handle_limit = min(256, soft - 32) if soft != resource.RLIM_INFINITY else 256
         if self.handle_limit < 16:
-            raise RuntimeError('Strict cleanup requires at least 48 open-file slots')
+            raise RuntimeError("Strict cleanup requires at least 48 open-file slots")
 
     def register(self, pid, parent_fd, parent_pid):
         previous = self.handles.get(pid)
         if previous is not None:
             if not exited(previous):
                 return False
-            os.close(previous);del self.handles[pid]
+            os.close(previous)
+            del self.handles[pid]
         try:
             fd = open_pidfd(pid)
         except ProcessLookupError:
@@ -161,10 +165,13 @@ class OwnedTree:
             # parent's numeric PID has not been recycled during the read. If
             # orphaning raced, the subreaper will discover the child next pass.
             if ppid != parent_pid or exited(parent_fd) or exited(fd):
-                os.close(fd);return False
+                os.close(fd)
+                return False
         except (FileNotFoundError, ProcessLookupError):
-            os.close(fd);return False
-        self.handles[pid] = fd;self.discovered += 1
+            os.close(fd)
+            return False
+        self.handles[pid] = fd
+        self.discovered += 1
         return True
 
     @staticmethod
@@ -216,7 +223,8 @@ class OwnedTree:
         while True:
             for pid, fd in list(self.handles.items()):
                 if exited(fd):
-                    os.close(fd);del self.handles[pid]
+                    os.close(fd)
+                    del self.handles[pid]
             self.discover(stop=True)
             for fd in tuple(self.handles.values()):
                 self.send(fd, signal.SIGKILL)
@@ -224,9 +232,14 @@ class OwnedTree:
             passes += 1
             if not remaining:
                 break
-            time.sleep(.01)
-        return {'descendants_discovered': self.discovered, 'cleanup_passes': passes,
-                'all_owned_children_reaped': True, 'signaling': 'pidfd_only', 'ownership': 'isolated_subreaper_ancestry'}
+            time.sleep(0.01)
+        return {
+            "descendants_discovered": self.discovered,
+            "cleanup_passes": passes,
+            "all_owned_children_reaped": True,
+            "signaling": "pidfd_only",
+            "ownership": "isolated_subreaper_ancestry",
+        }
 
     def close(self):
         for fd in [self.self_fd, *self.handles.values()]:
@@ -235,74 +248,95 @@ class OwnedTree:
 
 def supervise(command, *, lifeline, caller_pidfd, timeout, child_env=None):
     tree = OwnedTree()
-    process, result = None, {'contract': 'linux_subreaper_pidfd', 'cleanup_complete': False}
+    process, result = None, {"contract": "linux_subreaper_pidfd", "cleanup_complete": False}
     start = time.monotonic()
     cancelled = False
+
     def request_stop(*_):
         nonlocal cancelled
         cancelled = True
+
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
     try:
         if exited(caller_pidfd) or select.select([lifeline], [], [], 0)[0]:
-            result['cancelled'] = 'caller_gone_before_launch'
+            result["cancelled"] = "caller_gone_before_launch"
             return result
         process = subprocess.Popen(command, start_new_session=True, close_fds=True, env=child_env)
         # Popen has not waited/reaped this PID; pidfd acquisition cannot address
         # an unrelated recycled leader, including an immediately exiting one.
         leader_fd = open_pidfd(process.pid)
-        tree.handles[process.pid] = leader_fd;tree.discovered += 1
+        tree.handles[process.pid] = leader_fd
+        tree.discovered += 1
         while not exited(leader_fd):
-            if cancelled or exited(caller_pidfd) or select.select([lifeline], [], [], .02)[0]:
-                result['cancelled'] = 'caller_cancelled_or_died';break
+            if cancelled or exited(caller_pidfd) or select.select([lifeline], [], [], 0.02)[0]:
+                result["cancelled"] = "caller_cancelled_or_died"
+                break
             if timeout is not None and time.monotonic() - start >= timeout:
-                result['timed_out'] = True;break
-        if not result.get('cancelled') and not result.get('timed_out'):
+                result["timed_out"] = True
+                break
+        if not result.get("cancelled") and not result.get("timed_out"):
             # Cleanup will reap the leader together with any orphan descendants.
-            result['leader_exited'] = True
+            result["leader_exited"] = True
     except BaseException as exc:
-        result['error'] = {'type': type(exc).__name__, 'message': str(exc), 'errno': getattr(exc, 'errno', None)}
+        result["error"] = {"type": type(exc).__name__, "message": str(exc), "errno": getattr(exc, "errno", None)}
     finally:
-        result['cleanup'] = tree.cleanup()
-        result['cleanup_complete'] = True
+        result["cleanup"] = tree.cleanup()
+        result["cleanup_complete"] = True
         if process is not None:
-            result['returncode'] = tree.reaped.get(process.pid)
-            process.returncode = result['returncode']
-        result['elapsed_s'] = time.monotonic() - start
+            result["returncode"] = tree.reaped.get(process.pid)
+            process.returncode = result["returncode"]
+        result["elapsed_s"] = time.monotonic() - start
         tree.close()
     return result
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--lifeline', type=int, required=True)
-    parser.add_argument('--caller-pidfd', type=int, required=True)
-    parser.add_argument('--receipt', required=True)
-    parser.add_argument('--context-json', required=True)
-    parser.add_argument('--timeout', type=float)
-    parser.add_argument('--command-json', required=True)
-    parser.add_argument('--clear-control-env', action='store_true')
+    parser.add_argument("--lifeline", type=int, required=True)
+    parser.add_argument("--caller-pidfd", type=int, required=True)
+    parser.add_argument("--receipt", required=True)
+    parser.add_argument("--context-json", required=True)
+    parser.add_argument("--timeout", type=float)
+    parser.add_argument("--command-json", required=True)
+    parser.add_argument("--clear-control-env", action="store_true")
     args = parser.parse_args()
     try:
         child_env = None
         if args.clear_control_env:
             child_env = dict(os.environ)
-            for name in ('PRODOCK_STRICT_PROCESS_TREE', 'PRODOCK_PROCESS_TREE_QUALIFICATION', 'PRODOCK_PROCESS_TREE_BOOTSTRAP', 'PRODOCK_GUARD_SESSION_NONCE'):
+            for name in (
+                "PRODOCK_STRICT_PROCESS_TREE",
+                "PRODOCK_PROCESS_TREE_QUALIFICATION",
+                "PRODOCK_PROCESS_TREE_BOOTSTRAP",
+                "PRODOCK_GUARD_SESSION_NONCE",
+            ):
                 child_env.pop(name, None)
-        result = supervise(json.loads(args.command_json), lifeline=args.lifeline, caller_pidfd=args.caller_pidfd, timeout=args.timeout, child_env=child_env)
-        result['child_control_environment_cleared'] = args.clear_control_env
+        result = supervise(
+            json.loads(args.command_json),
+            lifeline=args.lifeline,
+            caller_pidfd=args.caller_pidfd,
+            timeout=args.timeout,
+            child_env=child_env,
+        )
+        result["child_control_environment_cleared"] = args.clear_control_env
     except BaseException as exc:
-        result = {'contract': 'linux_subreaper_pidfd', 'cleanup_complete': False,
-                  'error': {'type': type(exc).__name__, 'message': str(exc), 'errno': getattr(exc, 'errno', None)}}
-    result['context'] = json.loads(args.context_json)
+        result = {
+            "contract": "linux_subreaper_pidfd",
+            "cleanup_complete": False,
+            "error": {"type": type(exc).__name__, "message": str(exc), "errno": getattr(exc, "errno", None)},
+        }
+    result["context"] = json.loads(args.context_json)
     # Publish independently of the caller: hard-killed callers cannot write a
     # receipt, but the detached supervisor can still prove completed cleanup.
     path = Path(args.receipt)
-    temporary = path.with_name(path.name + '.' + str(os.getpid()) + '.tmp')
-    with temporary.open('x') as stream:
-        stream.write(json.dumps(result) + '\n');stream.flush();os.fsync(stream.fileno())
+    temporary = path.with_name(path.name + "." + str(os.getpid()) + ".tmp")
+    with temporary.open("x") as stream:
+        stream.write(json.dumps(result) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
     os.replace(temporary, path)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

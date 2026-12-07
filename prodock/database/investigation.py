@@ -3,6 +3,7 @@
 These operations inspect stored evidence. They do not predict biological activity
 or infer corresponding residues across receptors. Legacy missingness is unknown.
 """
+
 from __future__ import annotations
 
 import base64
@@ -22,12 +23,34 @@ from rdkit import Chem
 from .query import build_interaction_where_clause
 from .serialization import deserialize_mol
 
-_RULE_KEYS = {"interaction_type", "residue_id", "chain_id", "residue_name",
-              "residue_number", "ligand_residue", "distance_min", "distance_max",
-              "angle_min", "angle_max"}
-_COLUMNS = ["pose_db_id", "pose_id", "pose_key", "receptor_id", "ligand_id",
-            "engine", "pose_rank", "affinity", "profiling_status", "contact_state",
-            "matching_events", "unresolved_geometry_events", "stored_events", "evidence_complete"]
+_RULE_KEYS = {
+    "interaction_type",
+    "residue_id",
+    "chain_id",
+    "residue_name",
+    "residue_number",
+    "ligand_residue",
+    "distance_min",
+    "distance_max",
+    "angle_min",
+    "angle_max",
+}
+_COLUMNS = [
+    "pose_db_id",
+    "pose_id",
+    "pose_key",
+    "receptor_id",
+    "ligand_id",
+    "engine",
+    "pose_rank",
+    "affinity",
+    "profiling_status",
+    "contact_state",
+    "matching_events",
+    "unresolved_geometry_events",
+    "stored_events",
+    "evidence_complete",
+]
 
 
 @contextmanager
@@ -56,8 +79,9 @@ def _validated_rules(rules):
     return normalized
 
 
-def investigate_contacts(query, *, contacts_by_receptor, affinity_threshold=None,
-                         engine=None, top_rank=None, contact_state="any"):
+def investigate_contacts(
+    query, *, contacts_by_receptor, affinity_threshold=None, engine=None, top_rank=None, contact_state="any"
+):
     """Inspect poses using receptor-specific event predicates.
 
     All predicates must hold on the same event. Bounds are inclusive; missing
@@ -77,16 +101,24 @@ def investigate_contacts(query, *, contacts_by_receptor, affinity_threshold=None
     output = []
     with _snapshot(query.connection):
         for receptor, rule in rules.items():
-            poses = query.poses(receptor_id=receptor, engine=engine, top_rank=top_rank,
-                                affinity_threshold=affinity_threshold, include_mol=False)
+            poses = query.poses(
+                receptor_id=receptor,
+                engine=engine,
+                top_rank=top_rank,
+                affinity_threshold=affinity_threshold,
+                include_mol=False,
+            )
             ids = [p.pose_db_id for p in poses]
             if not ids:
                 continue
             where, params = build_interaction_where_clause(pose_db_id=ids, **rule)
-            matches = dict(query.connection.execute(
-                "SELECT i.pose_db_id, COUNT(*) FROM interactions i JOIN poses p "
-                "ON p.pose_db_id=i.pose_db_id" + where + " GROUP BY i.pose_db_id", params
-            ).fetchall())
+            matches = dict(
+                query.connection.execute(
+                    "SELECT i.pose_db_id, COUNT(*) FROM interactions i JOIN poses p "
+                    "ON p.pose_db_id=i.pose_db_id" + where + " GROUP BY i.pose_db_id",
+                    params,
+                ).fetchall()
+            )
             unknown_geometry = {}
             missing_geometry = []
             if rule.get("distance_min") is not None or rule.get("distance_max") is not None:
@@ -94,51 +126,81 @@ def investigate_contacts(query, *, contacts_by_receptor, affinity_threshold=None
             if rule.get("angle_min") is not None or rule.get("angle_max") is not None:
                 missing_geometry.append("i.angle IS NULL")
             if missing_geometry:
-                base_rule = {k: v for k, v in rule.items()
-                             if k not in {"distance_min", "distance_max", "angle_min", "angle_max"}}
+                base_rule = {
+                    k: v
+                    for k, v in rule.items()
+                    if k not in {"distance_min", "distance_max", "angle_min", "angle_max"}
+                }
                 where, params = build_interaction_where_clause(pose_db_id=ids, **base_rule)
-                unknown_geometry = dict(query.connection.execute(
-                    "SELECT i.pose_db_id, COUNT(*) FROM interactions i JOIN poses p "
-                    "ON p.pose_db_id=i.pose_db_id" + where + " AND ("
-                    + " OR ".join(missing_geometry) + ") GROUP BY i.pose_db_id", params
-                ).fetchall())
+                unknown_geometry = dict(
+                    query.connection.execute(
+                        "SELECT i.pose_db_id, COUNT(*) FROM interactions i JOIN poses p "
+                        "ON p.pose_db_id=i.pose_db_id"
+                        + where
+                        + " AND ("
+                        + " OR ".join(missing_geometry)
+                        + ") GROUP BY i.pose_db_id",
+                        params,
+                    ).fetchall()
+                )
             where, params = build_interaction_where_clause(pose_db_id=ids)
-            totals = dict(query.connection.execute(
-                "SELECT i.pose_db_id, COUNT(*) FROM interactions i JOIN poses p "
-                "ON p.pose_db_id=i.pose_db_id" + where + " GROUP BY i.pose_db_id", params
-            ).fetchall())
+            totals = dict(
+                query.connection.execute(
+                    "SELECT i.pose_db_id, COUNT(*) FROM interactions i JOIN poses p "
+                    "ON p.pose_db_id=i.pose_db_id" + where + " GROUP BY i.pose_db_id",
+                    params,
+                ).fetchall()
+            )
             for pose in poses:
                 analysis = pose.pose_metadata.get("interaction_analysis") or {}
                 status = analysis.get("status", "unknown")
                 total = totals.get(pose.pose_db_id, 0)
                 matched = matches.get(pose.pose_db_id, 0)
-                complete = (status in {"complete", "empty"}
-                            and analysis.get("write_mode") == "replace"
-                            and analysis.get("format") == "detail"
-                            and analysis.get("event_count") == total)
+                complete = (
+                    status in {"complete", "empty"}
+                    and analysis.get("write_mode") == "replace"
+                    and analysis.get("format") == "detail"
+                    and analysis.get("event_count") == total
+                )
                 # Explicit failed/skipped runs must not expose stale old evidence
                 # as a successful current analysis. Unannotated legacy positive
                 # records remain inspectable, but cannot establish absence.
                 usable = complete or not analysis
-                state = ("present" if matched and usable else "absent"
-                         if complete and not unknown_geometry.get(pose.pose_db_id) else "unknown")
+                state = (
+                    "present"
+                    if matched and usable
+                    else "absent"
+                    if complete and not unknown_geometry.get(pose.pose_db_id)
+                    else "unknown"
+                )
                 if contact_state != "any" and state != contact_state:
                     continue
-                output.append({
-                    "pose_db_id": pose.pose_db_id, "pose_id": pose.pose_id,
-                    "pose_key": pose.pose_key, "receptor_id": pose.receptor_id,
-                    "ligand_id": pose.ligand_id, "engine": pose.engine,
-                    "pose_rank": pose.pose_rank, "affinity": pose.affinity,
-                    "profiling_status": status, "contact_state": state,
-                    "matching_events": matched, "stored_events": total,
-                    "unresolved_geometry_events": unknown_geometry.get(pose.pose_db_id, 0),
-                    "evidence_complete": complete,
-                })
+                output.append(
+                    {
+                        "pose_db_id": pose.pose_db_id,
+                        "pose_id": pose.pose_id,
+                        "pose_key": pose.pose_key,
+                        "receptor_id": pose.receptor_id,
+                        "ligand_id": pose.ligand_id,
+                        "engine": pose.engine,
+                        "pose_rank": pose.pose_rank,
+                        "affinity": pose.affinity,
+                        "profiling_status": status,
+                        "contact_state": state,
+                        "matching_events": matched,
+                        "stored_events": total,
+                        "unresolved_geometry_events": unknown_geometry.get(pose.pose_db_id, 0),
+                        "evidence_complete": complete,
+                    }
+                )
     frame = pd.DataFrame(output, columns=_COLUMNS)
-    frame.attrs["investigation"] = dict(contacts_by_receptor=rules,
-                                       affinity_threshold=affinity_threshold,
-                                       engine=engine, top_rank=top_rank,
-                                       contact_state=contact_state)
+    frame.attrs["investigation"] = dict(
+        contacts_by_receptor=rules,
+        affinity_threshold=affinity_threshold,
+        engine=engine,
+        top_rank=top_rank,
+        contact_state=contact_state,
+    )
     return frame
 
 
@@ -155,11 +217,18 @@ def compare_contacts(query, **request):
     receptors = list(request["contacts_by_receptor"])
     if poses.empty:
         return pd.DataFrame(columns=receptors).rename_axis("ligand_id")
+
     def combine(group):
         states = set(group)
         return "present" if "present" in states else "absent" if states == {"absent"} else "unknown"
-    return (poses.groupby(["ligand_id", "receptor_id"])["contact_state"].agg(combine)
-            .unstack().reindex(columns=receptors).fillna("not_selected"))
+
+    return (
+        poses.groupby(["ligand_id", "receptor_id"])["contact_state"]
+        .agg(combine)
+        .unstack()
+        .reindex(columns=receptors)
+        .fillna("not_selected")
+    )
 
 
 _EXPORT_ENCODER = json.JSONEncoder(sort_keys=True, allow_nan=False, separators=(",", ":"))
@@ -229,22 +298,31 @@ def export_investigation(query, destination, **request):
             with (staging / "events.jsonl").open("w") as stream:
                 for row in query.connection.execute(
                     "SELECT i.* FROM interactions i JOIN poses p ON p.pose_db_id=i.pose_db_id"
-                    + where + " ORDER BY i.pose_db_id, i.interaction_id"
+                    + where
+                    + " ORDER BY i.pose_db_id, i.interaction_id"
                 ):
                     stream.write(_dump(dict(row)) + "\n")
                     n_events += 1
             provenance = {}
-            for table, key, values in (("runs", "run_id", run_ids),
-                                        ("receptors", "receptor_id", receptors),
-                                        ("ligands", "ligand_id", ligands),
-                                        ("engines", "engine", engines)):
+            for table, key, values in (
+                ("runs", "run_id", run_ids),
+                ("receptors", "receptor_id", receptors),
+                ("ligands", "ligand_id", ligands),
+                ("engines", "engine", engines),
+            ):
                 rows = []
                 values = sorted(values)
                 for start in range(0, len(values), 500):
-                    chunk = values[start:start + 500]
-                    rows.extend(dict(row) for row in query.connection.execute(
-                        f"SELECT * FROM {table} WHERE {key} IN (" + ",".join("?" for _ in chunk)
-                        + f") ORDER BY {key}", chunk))
+                    chunk = values[start : start + 500]
+                    rows.extend(
+                        dict(row)
+                        for row in query.connection.execute(
+                            f"SELECT * FROM {table} WHERE {key} IN ("
+                            + ",".join("?" for _ in chunk)
+                            + f") ORDER BY {key}",
+                            chunk,
+                        )
+                    )
                 provenance[table] = rows
             (staging / "provenance.json").write_text(_dump(provenance) + "\n")
             try:
@@ -252,15 +330,18 @@ def export_investigation(query, destination, **request):
             except importlib.metadata.PackageNotFoundError:
                 version = None
             manifest = {
-                "format": "prodock-investigation-v1", "prodock_version": version,
+                "format": "prodock-investigation-v1",
+                "prodock_version": version,
                 "request": selection.attrs["investigation"],
                 "source_database": str(query.db_path) if query.db_path else None,
                 "schema_version": query.connection.execute("PRAGMA user_version").fetchone()[0],
-                "pose_count": n_poses, "event_count": n_events,
+                "pose_count": n_poses,
+                "event_count": n_events,
                 "molecule_encoding": "base64 of unchanged stored mol_blob; mol_is_compressed per row",
                 "sdf_scope": "convenience view; poses.jsonl retains full stored molecular encoding",
-                "files": {p.name: {"sha256": _file_hash(p), "bytes": p.stat().st_size}
-                          for p in sorted(staging.iterdir())},
+                "files": {
+                    p.name: {"sha256": _file_hash(p), "bytes": p.stat().st_size} for p in sorted(staging.iterdir())
+                },
             }
             (staging / "manifest.json").write_text(_dump(manifest) + "\n")
         if destination.exists():

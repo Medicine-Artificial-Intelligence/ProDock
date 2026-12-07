@@ -31,20 +31,18 @@ def mol():
 
 
 def frame():
-    return pd.DataFrame(
-        [
-            dict(
-                pose_id=f"p{i}",
-                receptor_id="R",
-                ligand_id="L",
-                engine="smina",
-                pose_rank=i,
-                affinity=-10 + i,
-                mol=mol(),
-            )
-            for i in [1, 2]
-        ]
-    )
+    return pd.DataFrame([
+        dict(
+            pose_id=f"p{i}",
+            receptor_id="R",
+            ligand_id="L",
+            engine="smina",
+            pose_rank=i,
+            affinity=-10 + i,
+            mol=mol(),
+        )
+        for i in [1, 2]
+    ])
 
 
 @pytest.fixture
@@ -61,7 +59,8 @@ if kind=='obabel':
  p=pathlib.Path(a[a.index('-isdf')+1]); dest=pathlib.Path(a[a.index('-O')+1])
  text="""
         + repr(
-            "@<TRIPOS>MOLECULE\nPOSE\n3 2 0 0 0\nSMALL\nNO_CHARGES\n@<TRIPOS>ATOM\n1 C1 0 1 .5 C.3 1 LIG 0\n2 C2 1 1 .5 C.3 1 LIG 0\n3 O3 2 1 .5 O.3 1 LIG 0\n@<TRIPOS>BOND\n1 1 2 1\n2 2 3 1\n"
+            "@<TRIPOS>MOLECULE\nPOSE\n3 2 0 0 0\nSMALL\nNO_CHARGES\n@<TRIPOS>ATOM\n1 C1 0 1 .5 C.3 1 LIG 0\n2 C2 1"
+            " 1 .5 C.3 1 LIG 0\n3 O3 2 1 .5 O.3 1 LIG 0\n@<TRIPOS>BOND\n1 1 2 1\n2 2 3 1\n"
         )
         + r"""
  dest.write_text(text);sys.exit(0)
@@ -101,7 +100,7 @@ else:
     pdb, pdbqt = tmp_path / "r.pdb", tmp_path / "r.pdbqt"
     pdb.write_text(
         "".join(
-            f"ATOM  {i:5d} {name:^4s} ALA A   1    {float(i):8.3f}{0.:8.3f}{0.:8.3f}  1.00 20.00           C\n"
+            f"ATOM  {i:5d} {name:^4s} ALA A   1    {float(i):8.3f}{0.0:8.3f}{0.0:8.3f}  1.00 20.00           C\n"
             for i, name in enumerate(["N", "CA", "C"], 1)
         )
     )
@@ -131,9 +130,11 @@ def test_all_methods_and_originals(setup, tmp_path):
     assert consensus.iloc[0].pose_id == "p2"
     result.export(tmp_path / "export", consensus=consensus)
     assert (tmp_path / "export/consensus.csv").exists()
-    assert json.loads((tmp_path / "export/provenance.json").read_text())["consensus"][
-        "methods"
-    ] == ["vina", "gnina_cnnscore", "rfscorevs"]
+    assert json.loads((tmp_path / "export/provenance.json").read_text())["consensus"]["methods"] == [
+        "vina",
+        "gnina_cnnscore",
+        "rfscorevs",
+    ]
     saved = list(Chem.SDMolSupplier(str(tmp_path / "export/poses.sdf"), removeHs=False))
     assert [m.GetProp("_Name") for m in saved] == ["original name"] * 2
     with pytest.raises(FileExistsError):
@@ -144,9 +145,9 @@ def test_partial_failures_are_not_ranked(setup):
     binaries, receptors = setup
     poses = frame()
     poses.loc[1, "pose_id"] = "fail"
-    result = RescoringPipeline(
-        ["vina", "gnina_cnnscore"], executables=binaries, on_error="record"
-    ).rescore(poses, receptors)
+    result = RescoringPipeline(["vina", "gnina_cnnscore"], executables=binaries, on_error="record").rescore(
+        poses, receptors
+    )
     assert result.scores.status.eq("failed").sum() == 2
     assert result.scores["rank"].isna().all()
     assert len(result.top_poses("vina")) == 0
@@ -164,25 +165,19 @@ def test_missing_dependency_and_required_pdb(setup):
     result = p.rescore(frame(), receptors)
     assert result.scores.status.eq("failed").all()
     with pytest.raises(RescoringError, match="prepared receptor PDB"):
-        RescoringPipeline(["korp_pl"], executables=binaries).rescore(
-            frame(), {"R": receptors["R"]["pdbqt"]}
-        )
+        RescoringPipeline(["korp_pl"], executables=binaries).rescore(frame(), {"R": receptors["R"]["pdbqt"]})
 
 
 def test_gnina_empirical_options_and_timeout(setup):
     binaries, receptors = setup
     only = {"gnina": binaries["gnina"]}
-    result = RescoringPipeline(["vinardo"], executables=only).rescore(
-        frame(), receptors
-    )
+    result = RescoringPipeline(["vinardo"], executables=only).rescore(frame(), receptors)
     cmd = result.provenance["calls"][0]["command"]
     assert cmd[cmd.index("--cnn_scoring") + 1] == "none" and "--no_gpu" in cmd
     poses = frame().iloc[:1].copy()
     poses.loc[0, "pose_id"] = "timeout"
     with pytest.raises(RescoringError):
-        RescoringPipeline(["vina"], executables=binaries, timeout=0.1).rescore(
-            poses, receptors
-        )
+        RescoringPipeline(["vina"], executables=binaries, timeout=0.1).rescore(poses, receptors)
 
 
 def test_mol2_coordinate_guard(setup):
@@ -200,17 +195,13 @@ def test_group_and_tie_consensus(setup):
     other["pose_id"] = "p3"
     other["engine"] = "vina"
     poses = pd.concat([poses, other.to_frame().T], ignore_index=True)
-    result = RescoringPipeline(
-        ["vina", "gnina_cnnaffinity"], executables=binaries
-    ).rescore(poses, receptors)
+    result = RescoringPipeline(["vina", "gnina_cnnaffinity"], executables=binaries).rescore(poses, receptors)
     ranks = result.consensus(["vina", "gnina_cnnaffinity"])
     assert ranks.consensus_rank.eq(1).sum() == 2
-    pooled = RescoringPipeline(
-        ["vina", "gnina_cnnaffinity"], executables=binaries
-    ).rescore(poses, receptors, pool_engines=True)
-    assert (
-        pooled.consensus(["vina", "gnina_cnnaffinity"]).consensus_rank.eq(1).sum() == 1
+    pooled = RescoringPipeline(["vina", "gnina_cnnaffinity"], executables=binaries).rescore(
+        poses, receptors, pool_engines=True
     )
+    assert pooled.consensus(["vina", "gnina_cnnaffinity"]).consensus_rank.eq(1).sum() == 1
     scores = result.scores.copy()
     scores["score"] = 1.0
     tied = rank_consensus(scores, methods=["vina", "gnina_cnnaffinity"])
@@ -263,30 +254,18 @@ def test_database_and_nested_rollback(setup, tmp_path):
         for row in frame().to_dict("records"):
             db.upsert_pose(**row)
         before = {
-            t: list(map(tuple, db.connection.execute("SELECT * FROM " + t)))
-            for t in ["poses", "pose_scores"]
+            t: list(map(tuple, db.connection.execute("SELECT * FROM " + t))) for t in ["poses", "pose_scores"]
         }
         scorer = RescoringPipeline(["vina", "rfscorevs"], executables=binaries)
         db.connection.execute("BEGIN")
-        result = scorer.rescore_database(db, receptors)
+        scorer.rescore_database(db, receptors)
         assert db.connection.in_transaction
         db.connection.rollback()
-        assert (
-            db.connection.execute(
-                "SELECT name FROM sqlite_master WHERE name='rescore_runs'"
-            ).fetchone()
-            is None
-        )
+        assert db.connection.execute("SELECT name FROM sqlite_master WHERE name='rescore_runs'").fetchone() is None
         scorer.rescore_database(db, receptors)
         scorer.rescore_database(db, receptors)
-        assert (
-            db.connection.execute("SELECT COUNT(*) FROM rescore_results").fetchone()[0]
-            == 8
-        )
-        assert before == {
-            t: list(map(tuple, db.connection.execute("SELECT * FROM " + t)))
-            for t in before
-        }
+        assert db.connection.execute("SELECT COUNT(*) FROM rescore_results").fetchone()[0] == 8
+        assert before == {t: list(map(tuple, db.connection.execute("SELECT * FROM " + t))) for t in before}
 
 
 def test_changed_source_database_rejected(setup, tmp_path, monkeypatch):
@@ -329,31 +308,27 @@ def test_cli(setup, tmp_path, capsys, gpu):
             )
         )
     )
-    main(
-        [
-            "--config",
-            str(config),
-            "--poses",
-            str(source),
-            "--receptor-pdbqt",
-            str(receptors["R"]["pdbqt"]),
-            "--receptor-id",
-            "R",
-            "--ligand-id",
-            "L",
-            "--engine",
-            "smina",
-            "--output-dir",
-            str(tmp_path / "cli"),
-        ]
-    )
+    main([
+        "--config",
+        str(config),
+        "--poses",
+        str(source),
+        "--receptor-pdbqt",
+        str(receptors["R"]["pdbqt"]),
+        "--receptor-id",
+        "R",
+        "--ligand-id",
+        "L",
+        "--engine",
+        "smina",
+        "--output-dir",
+        str(tmp_path / "cli"),
+    ])
     assert (tmp_path / "cli/consensus.csv").exists()
     assert (tmp_path / "cli/provenance.json").exists()
 
 
-@pytest.mark.parametrize(
-    "backend,label", [("korp_pl", "energy"), ("convex_pl", "score")]
-)
+@pytest.mark.parametrize("backend,label", [("korp_pl", "energy"), ("convex_pl", "score")])
 def test_verified_nonzero_potential_exit(setup, tmp_path, monkeypatch, backend, label):
     from prodock.postprocess.rescoring import core
 
@@ -437,9 +412,7 @@ def test_gpu_pipeline_fallback_recording(setup):
     assert result.scores.status.eq("failed").sum() == 4
     assert result.scores[result.scores.method == "vinardo"].status.eq("ok").all()
     with pytest.raises(RescoringError, match="GPU requested"):
-        RescoringPipeline(["gnina_cnnscore"], executables=binaries, gpu=True).rescore(
-            frame(), receptors
-        )
+        RescoringPipeline(["gnina_cnnscore"], executables=binaries, gpu=True).rescore(frame(), receptors)
 
 
 def test_gpu_requires_cnn_method():

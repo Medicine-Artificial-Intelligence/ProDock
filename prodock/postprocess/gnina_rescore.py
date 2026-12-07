@@ -3,6 +3,7 @@
 GNINA is an optional external executable, never downloaded automatically.
 One input pose per invocation makes correspondence independent of output order.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -36,9 +37,11 @@ def _sha256(path):
 
 def _parse_scores(log):
     result = {}
-    for label, key in [("CNNscore", "gnina_cnnscore"),
-                       ("CNNaffinity", "gnina_cnnaffinity"),
-                       ("Affinity", "gnina_affinity")]:
+    for label, key in [
+        ("CNNscore", "gnina_cnnscore"),
+        ("CNNaffinity", "gnina_cnnaffinity"),
+        ("Affinity", "gnina_affinity"),
+    ]:
         matches = re.findall(r"^\s*" + label + r":\s*(\S+)", log, re.MULTILINE)
         if len(matches) != 1:
             raise RescoringError(f"Expected exactly one {label}, got {len(matches)}")
@@ -68,8 +71,11 @@ def _gpu_options(gpu, gpu_device):
 def _check_gpu_execution(stdout, stderr):
     # GNINA can report success after silently falling back to CPU. Reject its
     # explicit fallback diagnostics when the caller requested GPU execution.
-    if re.search(r"no\s+(?:CUDA[- ]capable\s+)?GPU\s+(?:detected|available)|falling back to CPU|using CPU mode",
-                 stdout + "\n" + stderr, re.I):
+    if re.search(
+        r"no\s+(?:CUDA[- ]capable\s+)?GPU\s+(?:detected|available)|falling back to CPU|using CPU mode",
+        stdout + "\n" + stderr,
+        re.I,
+    ):
         raise RescoringError("GPU requested but GNINA reported CPU fallback or no GPU")
 
 
@@ -81,9 +87,21 @@ class GninaRescorer:
     minimization, coordinate fitting or raw-score averaging is performed.
     """
 
-    def __init__(self, executable="gnina", *, cnn=None, cpu=1, gpu=False, gpu_device=None,
-                 seed=42, timeout=300, batch_size=1, reuse_cache_dir=None,
-                 execution_log_dir=None, execution_output_limit_bytes=None):
+    def __init__(
+        self,
+        executable="gnina",
+        *,
+        cnn=None,
+        cpu=1,
+        gpu=False,
+        gpu_device=None,
+        seed=42,
+        timeout=300,
+        batch_size=1,
+        reuse_cache_dir=None,
+        execution_log_dir=None,
+        execution_output_limit_bytes=None,
+    ):
         found = shutil.which(str(executable))
         if not found:
             raise FileNotFoundError(f"GNINA executable not found: {executable}")
@@ -103,8 +121,11 @@ class GninaRescorer:
             raise ValueError("batch_size must be a positive integer")
         self.batch_size = batch_size
         self.reuse_cache_dir = reuse_cache_dir
-        if execution_output_limit_bytes is not None and (isinstance(execution_output_limit_bytes, bool)
-                or not isinstance(execution_output_limit_bytes, int) or execution_output_limit_bytes < 1):
+        if execution_output_limit_bytes is not None and (
+            isinstance(execution_output_limit_bytes, bool)
+            or not isinstance(execution_output_limit_bytes, int)
+            or execution_output_limit_bytes < 1
+        ):
             raise ValueError("execution_output_limit_bytes must be a positive integer or None")
         self.execution_log_dir = execution_log_dir
         self.execution_output_limit_bytes = execution_output_limit_bytes
@@ -113,12 +134,19 @@ class GninaRescorer:
     def _run(self, args):
         from ._scorer_execution import capture_scorer
         from ..dock.runtime import gpu_device
-        device = gpu_device({"engine_name":"gnina", "engine_options":{
-            "no_gpu":not self.gpu, "device":self.gpu_device or 0}})
+
+        device = gpu_device(
+            {"engine_name": "gnina", "engine_options": {"no_gpu": not self.gpu, "device": self.gpu_device or 0}}
+        )
         try:
-            code, stdout, stderr = capture_scorer([self.executable, *args], timeout=self.timeout,
-                device=device, log_directory=self.execution_log_dir, calls=self.execution_calls,
-                output_limit_bytes=self.execution_output_limit_bytes)
+            code, stdout, stderr = capture_scorer(
+                [self.executable, *args],
+                timeout=self.timeout,
+                device=device,
+                log_directory=self.execution_log_dir,
+                calls=self.execution_calls,
+                output_limit_bytes=self.execution_output_limit_bytes,
+            )
         except (OSError, subprocess.TimeoutExpired, RuntimeError) as exc:
             raise RescoringError(f"GNINA execution failed: {exc}") from exc
         if code:
@@ -157,26 +185,34 @@ class GninaRescorer:
             if not conf.Is3D() or not all(math.isfinite(v) for xyz in conf.GetPositions() for v in xyz):
                 raise ValueError("Pose coordinates must be finite and marked 3D")
         from ._execution_identity import ExecutableIdentity
+
         executable_identity = ExecutableIdentity(self.executable)
         execution_start = len(self.execution_calls)
         provenance = {
             "run_id": uuid.uuid4().hex,
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "executable": self.executable, "executable_sha256": executable_identity.sha256,
+            "executable": self.executable,
+            "executable_sha256": executable_identity.sha256,
             "version": "\n".join(self._run(["--version"])).strip(),
-            "cnn": self.cnn or "executable_default", "cpu": self.cpu,
-            "gpu": self.gpu, "seed": self.seed, "score_only": True,
+            "cnn": self.cnn or "executable_default",
+            "cpu": self.cpu,
+            "gpu": self.gpu,
+            "seed": self.seed,
+            "score_only": True,
             "gpu_device": self.gpu_device,
             "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES"),
-            "cnn_scoring": "rescore", "pool_engines": pool_engines,
+            "cnn_scoring": "rescore",
+            "pool_engines": pool_engines,
             "ranking": "CNNscore descending, pose_id ascending for ties",
             "receptors": {key: {"path": str(path), "sha256": _sha256(path)} for key, path in paths.items()},
             "poses": {},
         }
         if self.batch_size > 1 or self.reuse_cache_dir:
             from .gnina_batch import score_rows
-            values, details, calls = score_rows(self, frame.to_dict("records"), paths,
-                                                _executable_identity=executable_identity)
+
+            values, details, calls = score_rows(
+                self, frame.to_dict("records"), paths, _executable_identity=executable_identity
+            )
             scores = [values[pid] for pid in frame.pose_id]
             provenance["poses"] = details
             provenance["calls"] = calls
@@ -197,9 +233,19 @@ class GninaRescorer:
                     ligand = Path(work) / "pose.sdf"
                     with Chem.SDWriter(str(ligand)) as writer:
                         writer.write(row["mol"])
-                    args = ["--receptor", str(snapshots[row["receptor_id"]]),
-                            "--ligand", str(ligand), "--score_only", "--cnn_scoring", "rescore",
-                            "--cpu", str(self.cpu), "--seed", str(self.seed)]
+                    args = [
+                        "--receptor",
+                        str(snapshots[row["receptor_id"]]),
+                        "--ligand",
+                        str(ligand),
+                        "--score_only",
+                        "--cnn_scoring",
+                        "rescore",
+                        "--cpu",
+                        str(self.cpu),
+                        "--seed",
+                        str(self.seed),
+                    ]
                     if not self.gpu:
                         args.append("--no_gpu")
                     else:
@@ -218,16 +264,19 @@ class GninaRescorer:
                         raise RescoringError(f"Pose {row['pose_id']}: {exc}") from exc
                     scores.append(values)
                     provenance["poses"][row["pose_id"]] = {
-                        "input_sdf_sha256": input_hash, "command": [self.executable, *args],
-                        "stdout": stdout, "stderr": stderr,
+                        "input_sdf_sha256": input_hash,
+                        "command": [self.executable, *args],
+                        "stdout": stdout,
+                        "stderr": stderr,
                     }
         executable_identity.finish()
         provenance["execution_calls"] = self.execution_calls[execution_start:]
         for key in ("gnina_cnnscore", "gnina_cnnaffinity", "gnina_affinity"):
             frame[key] = [score[key] for score in scores]
         group = ["receptor_id", "ligand_id"] + ([] if pool_engines else ["engine"])
-        frame = frame.sort_values(group + ["gnina_cnnscore", "pose_id"],
-                                  ascending=[True] * len(group) + [False, True]).reset_index(drop=True)
+        frame = frame.sort_values(
+            group + ["gnina_cnnscore", "pose_id"], ascending=[True] * len(group) + [False, True]
+        ).reset_index(drop=True)
         frame["gnina_rank"] = frame.groupby(group, sort=False).cumcount() + 1
         frame["gnina_run_id"] = provenance["run_id"]
         frame.attrs["gnina_provenance"] = provenance
@@ -242,26 +291,43 @@ class GninaRescorer:
         """
         if {"as_dataframe", "include_mol", "include_interactions"} & filters.keys():
             raise ValueError("Result-shaping query filters are not supported")
+
         def snapshot():
             return {
-                p.pose_db_id: tuple(tuple(row) for row in database.connection.execute(
-                    "SELECT p.*, s.* FROM poses p LEFT JOIN pose_scores s "
-                    "ON s.pose_db_id=p.pose_db_id WHERE p.pose_db_id=?", (p.pose_db_id,)
-                )) for p in records
+                p.pose_db_id: tuple(
+                    tuple(row)
+                    for row in database.connection.execute(
+                        "SELECT p.*, s.* FROM poses p LEFT JOIN pose_scores s "
+                        "ON s.pose_db_id=p.pose_db_id WHERE p.pose_db_id=?",
+                        (p.pose_db_id,),
+                    )
+                )
+                for p in records
             }
+
         # Read molecules and their stored rows from the same SQLite snapshot.
         with database._transaction():
             records = database.query_poses(**filters)
             before = snapshot()
-        frame = pd.DataFrame([dict(pose_id=p.pose_key, pose_db_id=p.pose_db_id,
-                                   receptor_id=p.receptor_id, ligand_id=p.ligand_id,
-                                   engine=p.engine, pose_rank=p.pose_rank,
-                                   affinity=p.affinity, mol=p.mol) for p in records])
+        frame = pd.DataFrame(
+            [
+                dict(
+                    pose_id=p.pose_key,
+                    pose_db_id=p.pose_db_id,
+                    receptor_id=p.receptor_id,
+                    ligand_id=p.ligand_id,
+                    engine=p.engine,
+                    pose_rank=p.pose_rank,
+                    affinity=p.affinity,
+                    mol=p.mol,
+                )
+                for p in records
+            ]
+        )
         result = self.rescore(frame, receptors, pool_engines=pool_engines)
         provenance = result.attrs["gnina_provenance"]
         provenance["database_source_sha256"] = {
-            str(key): hashlib.sha256(repr(value).encode()).hexdigest()
-            for key, value in before.items()
+            str(key): hashlib.sha256(repr(value).encode()).hexdigest() for key, value in before.items()
         }
         # Use the existing nested-safe savepoint helper, not a connection context
         # manager which could accidentally commit a caller-owned transaction.
@@ -276,12 +342,24 @@ class GninaRescorer:
                 pose_db_id INTEGER NOT NULL REFERENCES poses(pose_db_id) ON DELETE CASCADE,
                 cnnscore REAL NOT NULL, cnnaffinity REAL NOT NULL, affinity REAL NOT NULL,
                 cnn_rank INTEGER NOT NULL, PRIMARY KEY(run_id, pose_db_id))""")
-            conn.execute("INSERT INTO gnina_rescore_runs VALUES (?, ?)",
-                         (provenance["run_id"], json.dumps(provenance, allow_nan=False)))
-            conn.executemany("INSERT INTO gnina_rescore_scores VALUES (?, ?, ?, ?, ?, ?)",
-                             [(provenance["run_id"], int(r.pose_db_id), r.gnina_cnnscore,
-                               r.gnina_cnnaffinity, r.gnina_affinity, int(r.gnina_rank))
-                              for r in result.itertuples()])
+            conn.execute(
+                "INSERT INTO gnina_rescore_runs VALUES (?, ?)",
+                (provenance["run_id"], json.dumps(provenance, allow_nan=False)),
+            )
+            conn.executemany(
+                "INSERT INTO gnina_rescore_scores VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        provenance["run_id"],
+                        int(r.pose_db_id),
+                        r.gnina_cnnscore,
+                        r.gnina_cnnaffinity,
+                        r.gnina_affinity,
+                        int(r.gnina_rank),
+                    )
+                    for r in result.itertuples()
+                ],
+            )
         return result
 
 
@@ -309,12 +387,27 @@ def main(argv=None):
     source = Path(args.poses).resolve()
     source_hash = _sha256(source)
     mols = list(Chem.SDMolSupplier(str(source), removeHs=False))
-    rows = [dict(pose_id=f"pose-{i:06d}", receptor_id=args.receptor_id,
-                 ligand_id=args.ligand_id, engine=args.engine, pose_rank=i, mol=mol)
-            for i, mol in enumerate(mols, 1)]
-    scorer = GninaRescorer(args.gnina, cnn=args.cnn, cpu=args.cpu,
-                          gpu=args.gpu, gpu_device=args.gpu_device, timeout=args.timeout,
-                          batch_size=args.batch_size, reuse_cache_dir=args.reuse_cache_dir)
+    rows = [
+        dict(
+            pose_id=f"pose-{i:06d}",
+            receptor_id=args.receptor_id,
+            ligand_id=args.ligand_id,
+            engine=args.engine,
+            pose_rank=i,
+            mol=mol,
+        )
+        for i, mol in enumerate(mols, 1)
+    ]
+    scorer = GninaRescorer(
+        args.gnina,
+        cnn=args.cnn,
+        cpu=args.cpu,
+        gpu=args.gpu,
+        gpu_device=args.gpu_device,
+        timeout=args.timeout,
+        batch_size=args.batch_size,
+        reuse_cache_dir=args.reuse_cache_dir,
+    )
     result = scorer.rescore(pd.DataFrame(rows), {args.receptor_id: args.receptor})
     if _sha256(source) != source_hash:
         raise RescoringError("Source SDF changed during run")

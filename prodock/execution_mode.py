@@ -1,4 +1,5 @@
 """Resolve scheduling before computation without changing scientific settings."""
+
 from __future__ import annotations
 
 UNSET = object()
@@ -40,9 +41,15 @@ def resolve(pipeline, *, ligands, ligand_dir):
                 for engine in pipeline.engines:
                     if engine not in StreamingExecution.CPU_ENGINES:
                         raise ValueError(f"unqualified_overlap_engine:{engine}")
-                    payload = prepare_execution_payload({"engine_name": engine,
-                        "engine_options": pipeline.engine_options.get(engine, {}),
-                        "cpu": pipeline.cpu}, 1, allocation)
+                    payload = prepare_execution_payload(
+                        {
+                            "engine_name": engine,
+                            "engine_options": pipeline.engine_options.get(engine, {}),
+                            "cpu": pipeline.cpu,
+                        },
+                        1,
+                        allocation,
+                    )
                     if gpu_device(payload) is not None:
                         raise ValueError("overlap_requires_cpu_only_engine_options")
             except ValueError as error:
@@ -54,8 +61,17 @@ def resolve(pipeline, *, ligands, ligand_dir):
         else:
             # Qualification gates must be passed before populating auto eligibility.
             reason = unsupported or "cpu_overlap_qualification_pending"
-    return {"requested_mode": mode, "resolved_route": route, "reason": reason,
-        "scheduler_version": SCHEDULER_VERSION, "input_kind": "raw" if ligands is not None else "prepared",
-        "resources": {"cpu_allocation": allocation, "engine_cpu": pipeline.cpu,
-            "docking_workers": pipeline.n_jobs, "preparation_workers": pipeline.ligand_workers,
-            "embedding_workers": pipeline.ligand_embedding_workers}}
+    return {
+        "requested_mode": mode,
+        "resolved_route": route,
+        "reason": reason,
+        "scheduler_version": SCHEDULER_VERSION,
+        "input_kind": "raw" if ligands is not None else "prepared",
+        "resources": {
+            "cpu_allocation": allocation,
+            "engine_cpu": pipeline.cpu,
+            "docking_workers": pipeline.n_jobs,
+            "preparation_workers": pipeline.ligand_workers,
+            "embedding_workers": pipeline.ligand_embedding_workers,
+        },
+    }

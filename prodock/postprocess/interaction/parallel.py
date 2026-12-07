@@ -4,6 +4,7 @@ PyMOL's chempy.pkl modifies pickle._Pickler.dispatch for legacy session files.
 Dill can inherit those handlers depending on import order. Keep those external
 settings untouched and use a private dispatch table for our process messages.
 """
+
 from collections import deque
 from collections.abc import Sized
 from concurrent.futures import ProcessPoolExecutor
@@ -26,16 +27,6 @@ class _TransportPickler(dill.Pickler):
 
 
 def _dumps(value):
-    stream = io.BytesIO()
-    _TransportPickler(stream, protocol=pickle.HIGHEST_PROTOCOL).dump(value)
-    return stream.getvalue()
-
-
-def _loads(payload):
-    return dill.loads(payload)
-
-
-def _dumps(value):
     buffer = io.BytesIO()
     _TransportPickler(buffer, protocol=pickle.HIGHEST_PROTOCOL).dump(value)
     return buffer.getvalue()
@@ -52,13 +43,12 @@ def _initialize(payload):
 
 def _generate(payload):
     ligand = _loads(payload)
-    return _dumps(_FINGERPRINT.generate(
-        ligand, _PROTEIN, residues=_RESIDUES, metadata=True))
+    return _dumps(_FINGERPRINT.generate(ligand, _PROTEIN, residues=_RESIDUES, metadata=True))
 
 
 def _stop_owned_workers(executor):
     """Reap this executor's workers on error/interruption, never other jobs."""
-    processes = list((getattr(executor, '_processes', None) or {}).values())
+    processes = list((getattr(executor, "_processes", None) or {}).values())
     for process in processes:
         if process.is_alive():
             process.terminate()
@@ -75,8 +65,7 @@ def _stop_owned_workers(executor):
 class TransportSafeFingerprint(Fingerprint):
     """Preserve ProLIF definitions/serial/bridged behavior; isolate pool IO."""
 
-    def _run_iter_parallel(self, lig_iterable, prot_mol, residues=None,
-                           progress=True, n_jobs=None, **kwargs):
+    def _run_iter_parallel(self, lig_iterable, prot_mol, residues=None, progress=True, n_jobs=None, **kwargs):
         workers = get_n_jobs(n_jobs, capped=False) or multiprocessing.cpu_count()
         payload = _dumps((self, prot_mol, residues))
         # Check the wire format without reconstructing dynamic interaction
@@ -86,8 +75,7 @@ class TransportSafeFingerprint(Fingerprint):
             pass
         iterator = iter(lig_iterable)
         total = len(lig_iterable) if isinstance(lig_iterable, (Sized, Chem.SDMolSupplier)) else None
-        executor = ProcessPoolExecutor(max_workers=workers,
-            initializer=_initialize, initargs=(payload,))
+        executor = ProcessPoolExecutor(max_workers=workers, initializer=_initialize, initargs=(payload,))
         pending = deque()
         result = {}
         bar = tqdm(total=total, disable=not progress, **kwargs)

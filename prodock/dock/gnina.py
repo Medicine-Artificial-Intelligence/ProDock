@@ -70,6 +70,7 @@ class GninaEngine(BaseBinaryEngine):
             from pathlib import Path
             import tempfile
             from .sdf_transport import prepare_sdf_transport
+
             original = self._ligand
             if original is None:
                 raise ValueError("Ligand input is required")
@@ -86,7 +87,12 @@ class GninaEngine(BaseBinaryEngine):
 
     @property
     def metadata(self):
-        return {"sdf_transport": self._sdf_transport_metadata, "preset": self.preset, "engine_version": self._version_text,
-                "cnn": self.cnn or "binary_default", "cnn_scoring": self.cnn_scoring or "binary_default",
-                "gpu_role": "disabled" if self.no_gpu or self.cnn_scoring == "none" else "CNN scoring/refinement",
-                "gpu_search_qualified": False}
+        return {
+            "sdf_transport": self._sdf_transport_metadata,
+            "preset": self.preset,
+            "engine_version": self._version_text,
+            "cnn": self.cnn or "binary_default",
+            "cnn_scoring": self.cnn_scoring or "binary_default",
+            "gpu_role": "disabled" if self.no_gpu or self.cnn_scoring == "none" else "CNN scoring/refinement",
+            "gpu_search_qualified": False,
+        }

@@ -1,4 +1,5 @@
 """Cancellation for owned executor processes; engine cleanup stays with its guard."""
+
 from contextlib import contextmanager
 import os
 import select
@@ -13,13 +14,15 @@ _PARENT_WATCH_PID = None
 def _watch_pool_parent():
     """Stop this worker if its scheduler dies, including uncatchable SIGKILL."""
     global _PARENT_WATCH_PID
-    if not sys.platform.startswith('linux') or _PARENT_WATCH_PID == os.getpid():
+    if not sys.platform.startswith("linux") or _PARENT_WATCH_PID == os.getpid():
         return
     import multiprocessing
+
     parent = multiprocessing.parent_process()
     if parent is None:
         return
     from ._process_guard import open_pidfd
+
     try:
         fd = open_pidfd(parent.pid)
     except ProcessLookupError:
@@ -29,6 +32,7 @@ def _watch_pool_parent():
         os.close(fd)
         os.kill(os.getpid(), signal.SIGTERM)
         return
+
     def watch():
         try:
             select.select([fd], [], [])
@@ -37,19 +41,21 @@ def _watch_pool_parent():
             os.kill(os.getpid(), signal.SIGTERM)
         finally:
             os.close(fd)
+
     _PARENT_WATCH_PID = os.getpid()
-    threading.Thread(target=watch, name='prodock-scheduler-lifetime', daemon=True).start()
+    threading.Thread(target=watch, name="prodock-scheduler-lifetime", daemon=True).start()
 
 
 def _cancel_owned_pool(pool, observation_seconds):
     """Observe exit without competing with the executor's waitpid thread."""
-    processes = list((getattr(pool, '_processes', None) or {}).values())
-    manager = getattr(pool, '_executor_manager_thread', None)
+    processes = list((getattr(pool, "_processes", None) or {}).values())
+    manager = getattr(pool, "_executor_manager_thread", None)
     deadline = time.monotonic() + observation_seconds
     descriptors = []
     try:
-        if sys.platform.startswith('linux'):
+        if sys.platform.startswith("linux"):
             from ._process_guard import open_pidfd, send_pidfd
+
             for process in processes:
                 try:
                     fd = open_pidfd(process.pid)
@@ -60,7 +66,7 @@ def _cancel_owned_pool(pool, observation_seconds):
                 else:
                     os.close(fd)
         pool.shutdown(wait=False, cancel_futures=True)
-        if sys.platform.startswith('linux'):
+        if sys.platform.startswith("linux"):
             for fd in descriptors:
                 try:
                     send_pidfd(fd, signal.SIGTERM)
@@ -68,7 +74,7 @@ def _cancel_owned_pool(pool, observation_seconds):
                     pass
             pending = set(descriptors)
             while pending and time.monotonic() < deadline:
-                exited, _, _ = select.select(list(pending), [], [], max(0, deadline-time.monotonic()))
+                exited, _, _ = select.select(list(pending), [], [], max(0, deadline - time.monotonic()))
                 pending.difference_update(exited)
             if pending:
                 for fd in pending:
@@ -76,28 +82,29 @@ def _cancel_owned_pool(pool, observation_seconds):
                         send_pidfd(fd, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
-                raise RuntimeError('Docking pool cleanup unconfirmed; inspect guard receipts before resume')
+                raise RuntimeError("Docking pool cleanup unconfirmed; inspect guard receipts before resume")
         else:
             for process in processes:
                 _signal_process(process, signal.SIGTERM)
         # Only the executor manager reaps its children. Process.join() here
         # races its waitpid and can falsely report a dead child as still live.
         if manager is not None:
-            manager.join(max(0, deadline-time.monotonic()))
+            manager.join(max(0, deadline - time.monotonic()))
             if manager.is_alive():
-                raise RuntimeError('Docking executor shutdown unconfirmed; inspect before resume')
+                raise RuntimeError("Docking executor shutdown unconfirmed; inspect before resume")
         else:
             pool.shutdown(wait=True, cancel_futures=True)
         if any(process.exitcode == 86 for process in processes):
-            raise RuntimeError('Native guard cleanup unconfirmed; inspect guard receipts before resume')
+            raise RuntimeError("Native guard cleanup unconfirmed; inspect guard receipts before resume")
     finally:
         for fd in descriptors:
             os.close(fd)
 
 
 def _signal_process(process, signum):
-    if sys.platform.startswith('linux'):
+    if sys.platform.startswith("linux"):
         from ._process_guard import open_pidfd, send_pidfd
+
         try:
             fd = open_pidfd(process.pid)
         except ProcessLookupError:
@@ -129,12 +136,14 @@ def worker_cancellation():
         return
     cancelled = []
     previous = {}
+
     def interrupt(signum, frame):
         cancelled.append(signum)
         # Ignore repeated interrupts while native cleanup unwinds.
         for sig in previous:
             signal.signal(sig, signal.SIG_IGN)
-        raise KeyboardInterrupt('Docking worker cancelled')
+        raise KeyboardInterrupt("Docking worker cancelled")
+
     for sig in (signal.SIGINT, signal.SIGTERM):
         previous[sig] = signal.signal(sig, interrupt)
     try:
@@ -147,6 +156,7 @@ def worker_cancellation():
             code = 128 + cancelled[0]
             try:
                 from .native_worker import close_reusable_worker
+
                 close_reusable_worker()
             except BaseException:
                 code = 86  # Retain an explicit unconfirmed-cleanup outcome.
@@ -164,9 +174,14 @@ def cancelling_pool(pool, observation_seconds=65):
     receipt contract. A timeout is an unconfirmed cleanup error, never success.
     """
     old_term = None
-    if threading.current_thread() is threading.main_thread() and signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
+    if (
+        threading.current_thread() is threading.main_thread()
+        and signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
+    ):
+
         def interrupt(signum, frame):
-            raise KeyboardInterrupt('Docking scheduler terminated')
+            raise KeyboardInterrupt("Docking scheduler terminated")
+
         old_term = signal.signal(signal.SIGTERM, interrupt)
     try:
         try:

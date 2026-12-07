@@ -415,6 +415,7 @@ class ProDockPipeline:
         self.project_dir = Path(project_dir).resolve()
         if run_namespace is not None:
             import re
+
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", run_namespace):
                 raise ValueError("run_namespace must be a simple nonempty identifier")
             self.project_dir = self.project_dir / "runs" / run_namespace
@@ -461,8 +462,7 @@ class ProDockPipeline:
         self.logger = get_logger(__name__)
 
         self.engines = list(engines or ["smina", "qvina"])
-        for name, value in (("engine_options", engine_options),
-                            ("engine_executables", engine_executables)):
+        for name, value in (("engine_options", engine_options), ("engine_executables", engine_executables)):
             if value is not None and not isinstance(value, Mapping):
                 raise ValueError(f"{name} must map configured engine names to settings")
             unknown = set(value or {}) - set(self.engines)
@@ -473,10 +473,13 @@ class ProDockPipeline:
             if not isinstance(options, Mapping) or not all(isinstance(k, str) for k in options):
                 raise ValueError(f"engine_options[{engine!r}] must be a mapping with string keys")
             try:
-                self.engine_options[engine] = json.loads(json.dumps(
-                    dict(options), allow_nan=False, default=os.fspath))
+                self.engine_options[engine] = json.loads(
+                    json.dumps(dict(options), allow_nan=False, default=os.fspath)
+                )
             except (TypeError, ValueError) as error:
-                raise ValueError(f"engine_options[{engine!r}] must contain finite JSON settings or paths") from error
+                raise ValueError(
+                    f"engine_options[{engine!r}] must contain finite JSON settings or paths"
+                ) from error
         self.engine_executables = {}
         for engine, executable in (engine_executables or {}).items():
             if not isinstance(executable, (str, os.PathLike)):
@@ -501,10 +504,7 @@ class ProDockPipeline:
         else:
             resolved_box_algorithm = str(box_algorithm).strip().lower()
         if resolved_box_algorithm not in {"pad", "scale"}:
-            raise ValueError(
-                "box_algorithm must be one of {'pad', 'scale'}, "
-                f"got {box_algorithm!r}."
-            )
+            raise ValueError(f"box_algorithm must be one of {{'pad', 'scale'}}, got {box_algorithm!r}.")
         if float(box_pad) < 0.0:
             raise ValueError("box_pad must be non-negative.")
         resolved_box_scale = 2.0 if box_scale is None else float(box_scale)
@@ -585,9 +585,7 @@ class ProDockPipeline:
             return resolved
         if p.exists():
             resolved = p.resolve()
-            self.logger.debug(
-                "Resolved existing relative path from cwd: %s -> %s", path, resolved
-            )
+            self.logger.debug("Resolved existing relative path from cwd: %s -> %s", path, resolved)
             return resolved
         resolved = (self.project_dir / p).resolve()
         self.logger.debug("Resolved project-relative path: %s -> %s", path, resolved)
@@ -613,9 +611,7 @@ class ProDockPipeline:
             self.logger.debug("Resolved absolute db path: %s -> %s", db_name, resolved)
             return resolved
         resolved = (self.project_dir / p).resolve()
-        self.logger.debug(
-            "Resolved project-relative db path: %s -> %s", db_name, resolved
-        )
+        self.logger.debug("Resolved project-relative db path: %s -> %s", db_name, resolved)
         return resolved
 
     @staticmethod
@@ -762,8 +758,7 @@ class ProDockPipeline:
             gb.from_ligand_scale(scale=scale, isotropic=isotropic)
         else:
             raise ValueError(
-                "box_algorithm must be one of {'pad', 'scale'}, "
-                f"got {algorithm!r} for receptor {pdb_id!r}."
+                f"box_algorithm must be one of {{'pad', 'scale'}}, got {algorithm!r} for receptor {pdb_id!r}."
             )
         center = self._as_vec3(gb.center, field_name="center")
         size = self._as_vec3(gb.size, field_name="size")
@@ -829,17 +824,14 @@ class ProDockPipeline:
                 if not required:
                     continue
                 raise FileNotFoundError(
-                    "Could not infer receptor PDB file from prepared receptor "
-                    f"path: {pdb_path}"
+                    f"Could not infer receptor PDB file from prepared receptor path: {pdb_path}"
                 )
             receptor_pdb_by_id[spec.receptor_id] = pdb_path.resolve()
 
-        self.logger.info(
-            "Built receptor PDB map with %d entries", len(receptor_pdb_by_id)
-        )
+        self.logger.info("Built receptor PDB map with %d entries", len(receptor_pdb_by_id))
         return receptor_pdb_by_id
 
-    @timed_stage('receptor_preparation')
+    @timed_stage("receptor_preparation")
     def prepare_receptors(
         self,
         *,
@@ -915,9 +907,7 @@ class ProDockPipeline:
         )
 
         if has_raw == has_prepared:
-            raise ValueError(
-                "Provide exactly one of 'receptors' or 'prepared_receptors'."
-            )
+            raise ValueError("Provide exactly one of 'receptors' or 'prepared_receptors'.")
 
         if prepared_receptors is not None:
             self.logger.info(
@@ -928,16 +918,11 @@ class ProDockPipeline:
             for idx, item in enumerate(prepared_receptors, start=1):
                 receptor_path = item.get("receptor_pdbqt", item.get("receptor"))
                 if receptor_path is None:
-                    raise ValueError(
-                        "Each prepared receptor record must contain "
-                        "'receptor_pdbqt' or 'receptor'."
-                    )
+                    raise ValueError("Each prepared receptor record must contain 'receptor_pdbqt' or 'receptor'.")
 
                 receptor_path = self._resolve_path(receptor_path)
                 receptor_id = str(
-                    item.get("receptor_id")
-                    or item.get("id")
-                    or self._infer_receptor_id_from_path(receptor_path)
+                    item.get("receptor_id") or item.get("id") or self._infer_receptor_id_from_path(receptor_path)
                 )
                 center = self._as_vec3(item["center"], field_name="center")
                 size = self._as_vec3(item["size"], field_name="size")
@@ -952,9 +937,7 @@ class ProDockPipeline:
                 )
 
                 if not receptor_path.exists():
-                    raise FileNotFoundError(
-                        f"Prepared receptor file not found: {receptor_path}"
-                    )
+                    raise FileNotFoundError(f"Prepared receptor file not found: {receptor_path}")
 
                 specs.append(
                     PreparedReceptorSpec(
@@ -965,20 +948,14 @@ class ProDockPipeline:
                     )
                 )
 
-            self.logger.info(
-                "Prepared receptor mode complete | receptors=%d", len(specs)
-            )
+            self.logger.info("Prepared receptor mode complete | receptors=%d", len(specs))
             return specs
 
         assert receptors is not None
 
-        self.logger.info(
-            "Using raw receptor mode with %d receptor records", len(receptors)
-        )
+        self.logger.info("Using raw receptor mode with %d receptor records", len(receptors))
         PDBQuery.process_batch(receptors, output_dir=str(self.project_dir))
-        self.logger.info(
-            "PDBQuery.process_batch completed | output_dir=%s", self.project_dir
-        )
+        self.logger.info("PDBQuery.process_batch completed | output_dir=%s", self.project_dir)
 
         specs: List[PreparedReceptorSpec] = []
         for idx, record in enumerate(receptors, start=1):
@@ -997,9 +974,7 @@ class ProDockPipeline:
             )
 
             if not input_pdb.exists():
-                raise FileNotFoundError(
-                    f"Expected filtered receptor PDB not found: {input_pdb}"
-                )
+                raise FileNotFoundError(f"Expected filtered receptor PDB not found: {input_pdb}")
 
             rep = ReceptorPrep(use_meeko=self.receptor_use_meeko)
             rep.prep(
@@ -1029,7 +1004,7 @@ class ProDockPipeline:
         self.logger.info("Raw receptor preparation complete | receptors=%d", len(specs))
         return specs
 
-    @timed_stage('ligand_preparation')
+    @timed_stage("ligand_preparation")
     def prepare_ligands(
         self,
         *,
@@ -1102,6 +1077,7 @@ class ProDockPipeline:
             if not resolved.is_dir():
                 raise NotADirectoryError(f"Not a directory: {resolved}")
             from prodock.reuse import verify_managed_publication
+
             verify_managed_publication(resolved)
             # A pipeline object may be reused for an unrelated prepared library.
             # Prior readiness decisions and lineage must not filter or label it.
@@ -1115,14 +1091,18 @@ class ProDockPipeline:
 
         assert ligands is not None
 
-        preparation_settings = json.loads(json.dumps({
-            "workers": self.ligand_workers,
-            "states": self.ligand_states or {"policy": "input"},
-            "seed": self.seed,
-            "converter_backend": self.ligand_backend,
-            "output_format": self.ligand_output_format,
-            "publication_policy": self.ligand_publication_policy,
-        }))
+        preparation_settings = json.loads(
+            json.dumps(
+                {
+                    "workers": self.ligand_workers,
+                    "states": self.ligand_states or {"policy": "input"},
+                    "seed": self.seed,
+                    "converter_backend": self.ligand_backend,
+                    "output_format": self.ligand_output_format,
+                    "publication_policy": self.ligand_publication_policy,
+                }
+            )
+        )
 
         if self.ligand_embedding_workers != 1:
             preparation_settings["embedding_workers"] = self.ligand_embedding_workers
@@ -1130,6 +1110,7 @@ class ProDockPipeline:
         out_dir = self.project_dir / "ligands"
         if self.reuse_cache_dir and not self.pipeline_streaming:
             import uuid
+
             out_dir = out_dir / ("prepared-" + uuid.uuid4().hex)
         out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1143,7 +1124,9 @@ class ProDockPipeline:
         )
 
         with LigandPrep(
-            output_dir=str(out_dir), smiles_key="smiles", name_key="id",
+            output_dir=str(out_dir),
+            smiles_key="smiles",
+            name_key="id",
             **({"reuse_cache_dir": self.reuse_cache_dir} if self.reuse_cache_dir else {}),
         ) as preparer:
             preparer.set_conformer_seed(self.seed).set_output_format(self.ligand_output_format)
@@ -1166,45 +1149,65 @@ class ProDockPipeline:
                 selected["paths"] = [str(p) for p in selected["paths"]]
                 selected["execution_policy"] = "skip_explicit_unsupported; unassessed_require_engine_validation"
                 self._ligand_preparation_selection[engine] = selected
-            fields = ("index", "smiles", "name", "status", "error", "lineage",
-                      "fragment_selection", "state_generation", "engine_readiness", "diagnostics", "execution",
-                      "preparation", "failure_class", "failure_diagnosis", "output_publication")
+            fields = (
+                "index",
+                "smiles",
+                "name",
+                "status",
+                "error",
+                "lineage",
+                "fragment_selection",
+                "state_generation",
+                "engine_readiness",
+                "diagnostics",
+                "execution",
+                "preparation",
+                "failure_class",
+                "failure_diagnosis",
+                "output_publication",
+            )
             self._ligand_preparation_records = [
-                {**{k:r.get(k) for k in fields}, "out_path":str(r["out_path"]) if r.get("out_path") else None}
+                {**{k: r.get(k) for k in fields}, "out_path": str(r["out_path"]) if r.get("out_path") else None}
                 for r in preparer.records
             ]
         from prodock.dock.runtime import atomic_json
+
         self._preparation_manifest = out_dir / "preparation_manifest.json"
         atomic_json(self._preparation_manifest, self._ligand_preparation_records)
         self._preparation_manifest_bytes = self._preparation_manifest.read_bytes()
-        manifest_sha256=hashlib.sha256(self._preparation_manifest_bytes).hexdigest()
+        manifest_sha256 = hashlib.sha256(self._preparation_manifest_bytes).hexdigest()
         self._ligand_lineage_by_file = {}
         for record_number, record in enumerate(self._ligand_preparation_records):
             if record["out_path"]:
-                lineage=record.get("lineage") or {}
-                self._ligand_lineage_by_file[Path(record["out_path"]).stem]={
-                    "manifest_sha256":manifest_sha256,"record_number":record_number,
-                    "lineage":{key:lineage.get(key) for key in
-                               ("source_id","parent_id","state_id","conformer_id")}}
+                lineage = record.get("lineage") or {}
+                self._ligand_lineage_by_file[Path(record["out_path"]).stem] = {
+                    "manifest_sha256": manifest_sha256,
+                    "record_number": record_number,
+                    "lineage": {
+                        key: lineage.get(key) for key in ("source_id", "parent_id", "state_id", "conformer_id")
+                    },
+                }
         atomic_json(out_dir / "engine_readiness.json", self._ligand_preparation_selection)
         # Retain the executed recipe, independent of settings changed before
         # database publication or another campaign on this pipeline object.
-        self._preparation_context_bytes = json.dumps({
-            **preparation_settings,
-            "engine_selection": self._ligand_preparation_selection,
-        }).encode("utf-8")
+        self._preparation_context_bytes = json.dumps(
+            {
+                **preparation_settings,
+                "engine_selection": self._ligand_preparation_selection,
+            }
+        ).encode("utf-8")
 
         resolved = out_dir.resolve()
         self.logger.info("Ligand preparation complete | ligand_dir=%s", resolved)
         return resolved
 
-    @timed_stage('preparation_docking_overlapped')
+    @timed_stage("preparation_docking_overlapped")
     def _prepare_streaming_ligands(self, ligands):
         # The overlap is one wall-time stage; summing separate preparation and
         # docking wall intervals here would double-count the same work.
         return ProDockPipeline.prepare_ligands.__wrapped__(self, ligands=ligands)
 
-    @timed_stage('campaign_assembly')
+    @timed_stage("campaign_assembly")
     def build_campaign(
         self,
         *,
@@ -1237,6 +1240,7 @@ class ProDockPipeline:
         """
         ligand_dir = self._resolve_path(ligand_dir)
         from prodock.reuse import verify_managed_publication
+
         verify_managed_publication(ligand_dir)
 
         pdb_ids = [spec.receptor_id for spec in receptor_specs]
@@ -1268,16 +1272,24 @@ class ProDockPipeline:
 
         if self._ligand_preparation_selection:
             for receptor in campaign.receptors:
-                retained=[]
+                retained = []
                 for software in receptor.softwares:
-                    selection=self._ligand_preparation_selection[software.name]
-                    allowed={str(Path(r["out_path"]).resolve()) for r in selection["records"]
-                             if r["out_path"] and r["status"] in {"ready","unassessed"}}
-                    software.ligands=[lig for lig in software.ligands if str(Path(lig.ligand).resolve()) in allowed]
-                    if software.ligands:retained.append(software)
-                receptor.softwares=retained
+                    selection = self._ligand_preparation_selection[software.name]
+                    allowed = {
+                        str(Path(r["out_path"]).resolve())
+                        for r in selection["records"]
+                        if r["out_path"] and r["status"] in {"ready", "unassessed"}
+                    }
+                    software.ligands = [
+                        lig for lig in software.ligands if str(Path(lig.ligand).resolve()) in allowed
+                    ]
+                    if software.ligands:
+                        retained.append(software)
+                receptor.softwares = retained
             if not any(r.softwares for r in campaign.receptors):
-                raise ValueError("No eligible engine inputs; see preparation_manifest.json and engine_readiness.json")
+                raise ValueError(
+                    "No eligible engine inputs; see preparation_manifest.json and engine_readiness.json"
+                )
         for receptor in campaign.receptors:
             for software in receptor.softwares:
                 if software.name in self.engine_options:
@@ -1289,12 +1301,15 @@ class ProDockPipeline:
                     # each explicit output path belongs to one engine only.
                     software.ligands = deepcopy(software.ligands)
                     for ligand in software.ligands:
-                        ligand.out = str(Path(receptor.out_dir) / software.name /
-                                         (ligand.id + "_docked." + self.docking_output_format))
+                        ligand.out = str(
+                            Path(receptor.out_dir)
+                            / software.name
+                            / (ligand.id + "_docked." + self.docking_output_format)
+                        )
         self.logger.info("Campaign construction complete")
         return campaign
 
-    @timed_stage('campaign_persistence')
+    @timed_stage("campaign_persistence")
     def save_campaign(
         self,
         campaign: Campaign,
@@ -1334,7 +1349,7 @@ class ProDockPipeline:
         self.logger.info("Campaign JSON written: %s", resolved)
         return resolved
 
-    @timed_stage('pose_loading')
+    @timed_stage("pose_loading")
     def crawl_poses(self, *, backend: str = "auto") -> pd.DataFrame:
         """
         Crawl docked poses from the project directory.
@@ -1372,23 +1387,34 @@ class ProDockPipeline:
                     continue
                 if Path(result.out_path).suffix.lower() == ".sdf":
                     from prodock.postprocess.pose.native_sdf import native_sdf_rows
+
                     chunk = pd.DataFrame(native_sdf_rows(result))
                 else:
-                    chunk = PoseCrawler([str(result.out_path)], engine=result.engine_name).crawl_mols(backend=backend)
+                    chunk = PoseCrawler([str(result.out_path)], engine=result.engine_name).crawl_mols(
+                        backend=backend
+                    )
                 chunk["receptor_id"] = result.receptor_id
                 chunk["ligand_id"] = result.ligand_id
                 frames.append(chunk)
-            pose_df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(
-                columns=["receptor_id", "ligand_id", "engine", "pose_rank", "affinity", "mol"])
+            pose_df = (
+                pd.concat(frames, ignore_index=True)
+                if frames
+                else pd.DataFrame(columns=["receptor_id", "ligand_id", "engine", "pose_rank", "affinity", "mol"])
+            )
 
         if self._ligand_lineage_by_file and "ligand_id" in pose_df.columns:
+
             def add_preparation(row):
-                existing=row.get("pose_metadata")
-                metadata=dict(existing) if isinstance(existing,dict) else {}
-                record=self._ligand_lineage_by_file.get(str(row["ligand_id"]))
-                if record is not None:metadata["ligand_preparation"]=record
+                existing = row.get("pose_metadata")
+                metadata = dict(existing) if isinstance(existing, dict) else {}
+                record = self._ligand_lineage_by_file.get(str(row["ligand_id"]))
+                if record is not None:
+                    metadata["ligand_preparation"] = record
                 return metadata
-            pose_df["pose_metadata"] = pose_df.apply(add_preparation, axis=1) if len(pose_df) else pd.Series(dtype=object)
+
+            pose_df["pose_metadata"] = (
+                pose_df.apply(add_preparation, axis=1) if len(pose_df) else pd.Series(dtype=object)
+            )
 
         self.logger.info(
             "Pose crawling complete | rows=%d | columns=%d",
@@ -1401,12 +1427,14 @@ class ProDockPipeline:
     def check_pose_quality(self, poses, receptors, *, config="dock", on_error="raise"):
         """Retain full quality diagnostics in this run's quality_report.json."""
         from .postprocess.quality import check_pose_quality
-        report = check_pose_quality(poses, receptors, config=config,
-                                    reuse_cache_dir=self.reuse_cache_dir, on_error=on_error)
+
+        report = check_pose_quality(
+            poses, receptors, config=config, reuse_cache_dir=self.reuse_cache_dir, on_error=on_error
+        )
         report.export(self.project_dir / "quality_report.json")
         return report
 
-    @timed_stage('interaction_analysis')
+    @timed_stage("interaction_analysis")
     def extract_interactions(
         self,
         *,
@@ -1528,25 +1556,33 @@ class ProDockPipeline:
             expected = {spec.receptor_id for spec in receptor_specs}
             if set(interaction_receptor_pdb_by_id) != expected:
                 raise ValueError("interaction_receptor_pdb_by_id must match all receptor IDs exactly")
-            receptor_pdb_by_id = {key: Path(value).resolve()
-                for key, value in interaction_receptor_pdb_by_id.items()}
+            receptor_pdb_by_id = {
+                key: Path(value).resolve() for key, value in interaction_receptor_pdb_by_id.items()
+            }
             for path in receptor_pdb_by_id.values():
                 if not path.is_file():
                     raise FileNotFoundError(path)
-        profile_inputs = {key: {"path": str(path),
-            "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
-            for key, path in receptor_pdb_by_id.items()}
+        profile_inputs = {
+            key: {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+            for key, path in receptor_pdb_by_id.items()
+        }
         for key, path in receptor_pdb_by_id.items():
             receipt_path = path.parent / "profiling-receptor.json"
             if receipt_path.is_file():
                 receipt = json.loads(receipt_path.read_text())
-                if receipt.get("status") != "validated" or receipt.get("receptor_sha256") != profile_inputs[key]["sha256"]:
+                if (
+                    receipt.get("status") != "validated"
+                    or receipt.get("receptor_sha256") != profile_inputs[key]["sha256"]
+                ):
                     raise ValueError("Profiling receptor does not match its preparation receipt")
-                profile_inputs[key]["preparation"] = {"receipt_path": str(receipt_path),
+                profile_inputs[key]["preparation"] = {
+                    "receipt_path": str(receipt_path),
                     "receipt_sha256": hashlib.sha256(receipt_path.read_bytes()).hexdigest(),
-                    "policy": receipt["policy"], "hydrogen_policy": receipt["hydrogen_policy"],
+                    "policy": receipt["policy"],
+                    "hydrogen_policy": receipt["hydrogen_policy"],
                     "input_sha256": receipt["input_sha256"],
-                    "settings": receipt["preparation"]["settings"]}
+                    "settings": receipt["preparation"]["settings"],
+                }
         receptor_pdb_by_id_str = {k: str(v) for k, v in receptor_pdb_by_id.items()}
         self.logger.debug(
             "Interaction receptor_pdb_by_id keys=%s",
@@ -1555,17 +1591,22 @@ class ProDockPipeline:
 
         if interaction_reference_poses is not None:
             from prodock.postprocess.interaction.contact_comparison import validate_reference_poses
+
             validate_reference_poses(interaction_reference_poses, receptor_pdb_by_id)
             if not include_interaction_events:
                 raise ValueError("Reference comparison requires interaction events")
 
         if type(interaction_ultra_safe) is not bool:
             raise ValueError("interaction_ultra_safe must be a boolean")
-        options = dict(batch_size=batch_size, ultra_safe=interaction_ultra_safe,
-                       include_fingerprint_columns=include_fingerprint_columns,
-                       include_interaction_events=include_interaction_events,
-                       include_bitvectors=include_bitvectors,
-                       include_countvectors=include_countvectors, fail_fast=fail_fast)
+        options = dict(
+            batch_size=batch_size,
+            ultra_safe=interaction_ultra_safe,
+            include_fingerprint_columns=include_fingerprint_columns,
+            include_interaction_events=include_interaction_events,
+            include_bitvectors=include_bitvectors,
+            include_countvectors=include_countvectors,
+            fail_fast=fail_fast,
+        )
         if pose_id_col is not None:
             if not isinstance(pose_id_col, str) or not pose_id_col:
                 raise ValueError("pose_id_col must be a nonempty column name")
@@ -1579,51 +1620,57 @@ class ProDockPipeline:
                     raise ValueError(f"{label} pose IDs must be unique and non-null")
             options["pose_id_col"] = pose_id_col
         if use_profiler:
-            profiler = InteractionProfiler(receptor_guess_bonds=receptor_guess_bonds, progress=progress, n_jobs=n_jobs)
+            profiler = InteractionProfiler(
+                receptor_guess_bonds=receptor_guess_bonds, progress=progress, n_jobs=n_jobs
+            )
             runner = profiler.run_pose_table
         else:
             runner = extract_pose_table_interactions
             options.update(progress=progress, n_jobs=n_jobs, receptor_guess_bonds=receptor_guess_bonds)
         if self.reuse_cache_dir and not use_profiler:
             from prodock.postprocess.interaction.reuse import cached_interactions
-            result = cached_interactions(runner, poses=poses,
-                                         receptor_pdb_by_id=receptor_pdb_by_id_str,
-                                         cache_dir=self.reuse_cache_dir, **options)
+
+            result = cached_interactions(
+                runner,
+                poses=poses,
+                receptor_pdb_by_id=receptor_pdb_by_id_str,
+                cache_dir=self.reuse_cache_dir,
+                **options,
+            )
         else:
             result = runner(poses=poses, receptor_pdb_by_id=receptor_pdb_by_id_str, **options)
 
         if interaction_reference_poses is not None:
             from prodock.postprocess.interaction.contact_comparison import attach_reference_comparison
+
             # The same runner, receptor, and options profile both inputs. Reference
             # poses never restrict extraction or enter the candidate docking table.
-            reference_result = runner(poses=interaction_reference_poses,
-                receptor_pdb_by_id=receptor_pdb_by_id_str, **options)
+            reference_result = runner(
+                poses=interaction_reference_poses, receptor_pdb_by_id=receptor_pdb_by_id_str, **options
+            )
             attach_reference_comparison(result, reference_result)
 
         for key, record in profile_inputs.items():
             if hashlib.sha256(receptor_pdb_by_id[key].read_bytes()).hexdigest() != record["sha256"]:
                 raise RuntimeError("Profiling receptor changed during interaction extraction")
             preparation = record.get("preparation")
-            if preparation and hashlib.sha256(Path(preparation["receipt_path"]).read_bytes()).hexdigest() != preparation["receipt_sha256"]:
+            if (
+                preparation
+                and hashlib.sha256(Path(preparation["receipt_path"]).read_bytes()).hexdigest()
+                != preparation["receipt_sha256"]
+            ):
                 raise RuntimeError("Profiling preparation receipt changed during extraction")
-        result.settings = {**result.settings, "profiling_receptors": profile_inputs,
-            "profiling_receptor_source": "explicit" if interaction_receptor_pdb_by_id is not None else "companion_pdb"}
+        result.settings = {
+            **result.settings,
+            "profiling_receptors": profile_inputs,
+            "profiling_receptor_source": "explicit"
+            if interaction_receptor_pdb_by_id is not None
+            else "companion_pdb",
+        }
 
-        merged_rows = (
-            len(result.merged_df)
-            if getattr(result, "merged_df", None) is not None
-            else 0
-        )
-        interaction_rows = (
-            len(result.interaction_df)
-            if getattr(result, "interaction_df", None) is not None
-            else 0
-        )
-        summary_rows = (
-            len(result.summary_df)
-            if getattr(result, "summary_df", None) is not None
-            else 0
-        )
+        merged_rows = len(result.merged_df) if getattr(result, "merged_df", None) is not None else 0
+        interaction_rows = len(result.interaction_df) if getattr(result, "interaction_df", None) is not None else 0
+        summary_rows = len(result.summary_df) if getattr(result, "summary_df", None) is not None else 0
 
         self.logger.info(
             "Interaction extraction complete | merged_rows=%d | interaction_rows=%d | summary_rows=%d",
@@ -1633,7 +1680,7 @@ class ProDockPipeline:
         )
         return result, receptor_pdb_by_id
 
-    @timed_stage('database_persistence')
+    @timed_stage("database_persistence")
     def save_database(
         self,
         *,
@@ -1707,34 +1754,37 @@ class ProDockPipeline:
             else PoseDatabase(str(db_path), create=True)
         )
         with database_scope as db:
-
             # Record run/campaign provenance and stamp inserted poses with its run_id.
             try:
                 _prodock_version = importlib.metadata.version("prodock")
             except Exception:
                 _prodock_version = None
-            campaign_path = getattr(
-                self, "_saved_campaign_path", self.project_dir / self.campaign_name
-            )
+            campaign_path = getattr(self, "_saved_campaign_path", self.project_dir / self.campaign_name)
             provenance = {"python_version": platform.python_version()}
             if self._execution_route is not None:
                 provenance["execution_route"] = self._execution_route
-            manifest=getattr(self,"_preparation_manifest",None)
-            manifest_bytes=getattr(self,"_preparation_manifest_bytes",None)
+            manifest = getattr(self, "_preparation_manifest", None)
+            manifest_bytes = getattr(self, "_preparation_manifest_bytes", None)
             if manifest_bytes is not None:
                 context_bytes = getattr(self, "_preparation_context_bytes", None)
-                preparation_context = json.loads(context_bytes) if context_bytes is not None else {
-                    "engine_selection": self._ligand_preparation_selection,
-                    "workers": self.ligand_workers,
-                    "states": self.ligand_states or {"policy": "input"},
-                    "publication_policy": self.ligand_publication_policy,
-                }
-                provenance["ligand_preparation"]={
+                preparation_context = (
+                    json.loads(context_bytes)
+                    if context_bytes is not None
+                    else {
+                        "engine_selection": self._ligand_preparation_selection,
+                        "workers": self.ligand_workers,
+                        "states": self.ligand_states or {"policy": "input"},
+                        "publication_policy": self.ligand_publication_policy,
+                    }
+                )
+                provenance["ligand_preparation"] = {
                     **preparation_context,
-                    "manifest_path":str(manifest),
-                    "manifest_sha256":hashlib.sha256(manifest_bytes).hexdigest(),
-                    "records":json.loads(manifest_bytes)}
-            if self.docking_execution:provenance["docking_execution"]=self.docking_execution
+                    "manifest_path": str(manifest),
+                    "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+                    "records": json.loads(manifest_bytes),
+                }
+            if self.docking_execution:
+                provenance["docking_execution"] = self.docking_execution
             if self._streaming_execution_provenance is not None:
                 provenance["pipeline_streaming"] = self._streaming_execution_provenance
             if self.docking_output_format != "pdbqt":
@@ -1744,9 +1794,7 @@ class ProDockPipeline:
                 campaign_bytes = campaign_path.read_bytes()
             if campaign_bytes is not None:
                 provenance["campaign"] = json.loads(campaign_bytes)
-                provenance["campaign_sha256"] = hashlib.sha256(
-                    campaign_bytes
-                ).hexdigest()
+                provenance["campaign_sha256"] = hashlib.sha256(campaign_bytes).hexdigest()
             else:
                 provenance["campaign"] = None
             db.create_run(
@@ -1788,7 +1836,7 @@ class ProDockPipeline:
         self.logger.info("Database write complete | db_path=%s", resolved)
         return resolved
 
-    @timed_stage('public_pipeline')
+    @timed_stage("public_pipeline")
     def run(
         self,
         *,
@@ -1950,6 +1998,7 @@ class ProDockPipeline:
 
         route = resolve_execution_mode(self, ligands=ligands, ligand_dir=ligand_dir)
         from prodock.dock.runtime import atomic_json
+
         route_path = self.project_dir / "execution-route.json"
         if route_path.exists():
             recorded = json.loads(route_path.read_text())
@@ -1970,6 +2019,7 @@ class ProDockPipeline:
             if ligands is None or ligand_dir is not None:
                 raise ValueError("pipeline_streaming requires raw ligand records")
             from prodock.pipeline_stream import StreamingExecution
+
             with StreamingExecution(self, receptor_specs) as execution:
                 self._ligand_stream_dispatch = execution
                 try:
@@ -1983,8 +2033,7 @@ class ProDockPipeline:
                     "manifest_sha256": hashlib.sha256(execution_bytes).hexdigest(),
                     "execution": json.loads(execution_bytes),
                 }
-            campaign = self.build_campaign(receptor_specs=receptor_specs,
-                                           ligand_dir=final_ligand_dir)
+            campaign = self.build_campaign(receptor_specs=receptor_specs, ligand_dir=final_ligand_dir)
             campaign_json = self.save_campaign(campaign, campaign_name=campaign_name)
             self._current_pose_results = docking_results
         else:
@@ -2020,24 +2069,30 @@ class ProDockPipeline:
             batch_cfg = BatchConfig.from_file(str(campaign_json))
             if self._implicit_n_jobs:
                 from prodock.dock.runtime import cpu_allocation
+
                 allocation = cpu_allocation(self.docking_execution.get("cpu_budget"))
                 self.n_jobs = max(1, min(self.n_jobs, allocation // max(1, self.cpu)))
             batch_cfg.n_jobs = self.n_jobs
             batch_cfg.progress = self.progress
             if self.reuse_cache_dir or self.vina_reuse_maps or self.docking_execution:
-                docking_results = timed_docking(BatchDock.run_from_config,
-                    batch_cfg, reuse_cache_dir=self.reuse_cache_dir,
+                docking_results = timed_docking(
+                    BatchDock.run_from_config,
+                    batch_cfg,
+                    reuse_cache_dir=self.reuse_cache_dir,
                     vina_reuse_maps=self.vina_reuse_maps,
-                    **({"execution_options":self.docking_execution} if self.docking_execution else {}),
+                    **({"execution_options": self.docking_execution} if self.docking_execution else {}),
                 )
             else:
                 docking_results = timed_docking(BatchDock.run_from_config, batch_cfg)
             self.logger.info("Batch docking complete")
-            if (self.reuse_cache_dir or self.run_namespace or self.docking_execution or self.ligand_states
-                    or self.docking_output_format != "pdbqt"):
+            if (
+                self.reuse_cache_dir
+                or self.run_namespace
+                or self.docking_execution
+                or self.ligand_states
+                or self.docking_output_format != "pdbqt"
+            ):
                 self._current_pose_results = docking_results
-
-
 
         pose_df = self.crawl_poses(backend=crawl_backend)
 
@@ -2073,21 +2128,35 @@ class ProDockPipeline:
                 from prodock.database.serialization import make_pose_key
                 from prodock.dock.runtime import atomic_json
                 import traceback
-                failed_ids = [make_pose_key(str(row.receptor_id), str(row.ligand_id),
-                    str(row.engine), int(row.pose_rank)) for row in pose_df.itertuples(index=False)]
-                failure = {"stage": "interaction_analysis", "error_type": type(error).__name__,
-                    "message": str(error), "batch_pose_ids": failed_ids,
-                    "traceback": traceback.format_exc()}
+
+                failed_ids = [
+                    make_pose_key(str(row.receptor_id), str(row.ligand_id), str(row.engine), int(row.pose_rank))
+                    for row in pose_df.itertuples(index=False)
+                ]
+                failure = {
+                    "stage": "interaction_analysis",
+                    "error_type": type(error).__name__,
+                    "message": str(error),
+                    "batch_pose_ids": failed_ids,
+                    "traceback": traceback.format_exc(),
+                }
                 atomic_json(self.project_dir / "profiling-failure.json", failure)
                 if save_to_database:
-                    failed_result = SimpleNamespace(settings={"profiling_failure": failure},
-                        errors=[failure], summary_dict=lambda **kwargs: {})
+                    failed_result = SimpleNamespace(
+                        settings={"profiling_failure": failure}, errors=[failure], summary_dict=lambda **kwargs: {}
+                    )
                     failed_frame, failed_events, failed_settings = prepare_interaction_storage(
-                        pose_df, failed_result, enabled=True, replace_interactions=replace_interactions)
+                        pose_df, failed_result, enabled=True, replace_interactions=replace_interactions
+                    )
                     try:
-                        self.save_database(df=failed_frame, interactions_by_pose=failed_events,
-                            analysis_settings=failed_settings, db_name=db_name, replace=replace,
-                            replace_interactions=replace_interactions)
+                        self.save_database(
+                            df=failed_frame,
+                            interactions_by_pose=failed_events,
+                            analysis_settings=failed_settings,
+                            db_name=db_name,
+                            replace=replace,
+                            replace_interactions=replace_interactions,
+                        )
                     except Exception as storage_error:
                         error.add_note(f"Could not persist docked poses after profiling failure: {storage_error}")
                 raise
@@ -2108,7 +2177,8 @@ class ProDockPipeline:
             receptor_pdb_by_id = self._build_receptor_pdb_map(receptor_specs, required=False)
 
         merged_df, database_interactions, analysis_settings = prepare_interaction_storage(
-            merged_df, interaction_result,
+            merged_df,
+            interaction_result,
             enabled=extract_interaction and include_interaction_events,
             replace_interactions=replace_interactions,
         )

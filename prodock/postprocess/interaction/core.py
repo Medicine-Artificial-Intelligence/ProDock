@@ -83,7 +83,15 @@ import logging
 import traceback
 from threading import RLock
 
+import pandas as pd
+
+from .exceptions import InteractionProcessingError
+from .flatten import build_pose_interaction_table, build_pose_summary_table, flatten_ifp
+from .io import _import_prolif, load_receptor_molecule, prepare_ligands
+from .models import InteractionRunResult, PoseInteractionTableResult
+
 _PICKLE_LOCK = RLock()
+
 
 def _run_from_iterable_preserving_coordinates(fingerprint, *args, **kwargs):
     """Preserve double coordinates across ProLIF process-pool transport.
@@ -94,6 +102,7 @@ def _run_from_iterable_preserving_coordinates(fingerprint, *args, **kwargs):
     """
     from rdkit import Chem
     from prolif.pickling import PICKLE_HANDLER
+
     with _PICKLE_LOCK:
         original_options = PICKLE_HANDLER.pickle_options
         original_default = Chem.GetDefaultPickleProperties()
@@ -106,12 +115,6 @@ def _run_from_iterable_preserving_coordinates(fingerprint, *args, **kwargs):
             PICKLE_HANDLER.pickle_options = original_options
             Chem.SetDefaultPickleProperties(original_default)
 
-import pandas as pd
-
-from .exceptions import InteractionProcessingError
-from .flatten import build_pose_interaction_table, build_pose_summary_table, flatten_ifp
-from .io import _import_prolif, load_receptor_molecule, prepare_ligands
-from .models import InteractionRunResult, PoseInteractionTableResult
 
 PathLike = str | Path
 
@@ -266,9 +269,7 @@ class InteractionProfiler:
     progress: bool = False
     n_jobs: Optional[int] = 1
     drop_empty: bool = True
-    _settings_cache: Dict[str, Any] = field(
-        default_factory=dict, init=False, repr=False
-    )
+    _settings_cache: Dict[str, Any] = field(default_factory=dict, init=False, repr=False)
 
     def _build_fingerprint(self) -> Any:
         """
@@ -282,7 +283,7 @@ class InteractionProfiler:
             Configured ProLIF fingerprint object.
         :rtype: Any
         """
-        plf = _import_prolif()
+        _import_prolif()
         kwargs: Dict[str, Any] = {
             "count": self.count,
             "vicinity_cutoff": self.vicinity_cutoff,
@@ -294,11 +295,10 @@ class InteractionProfiler:
         if self.receptor_use_segid is not None:
             kwargs["use_segid"] = self.receptor_use_segid
         from .parallel import TransportSafeFingerprint
+
         return TransportSafeFingerprint(**kwargs)
 
-    def available_interactions(
-        self, show_hidden: bool = False, show_bridged: bool = False
-    ) -> list[str]:
+    def available_interactions(self, show_hidden: bool = False, show_bridged: bool = False) -> list[str]:
         """
         List interactions available in the installed ProLIF version.
 
@@ -314,11 +314,7 @@ class InteractionProfiler:
         :rtype: list[str]
         """
         plf = _import_prolif()
-        return list(
-            plf.Fingerprint.list_available(
-                show_hidden=show_hidden, show_bridged=show_bridged
-            )
-        )
+        return list(plf.Fingerprint.list_available(show_hidden=show_hidden, show_bridged=show_bridged))
 
     def settings_snapshot(self) -> Dict[str, Any]:
         """
@@ -329,12 +325,8 @@ class InteractionProfiler:
         :rtype: Dict[str, Any]
         """
         return {
-            "interactions": (
-                list(self.interactions) if self.interactions is not None else None
-            ),
-            "parameters": (
-                dict(self.parameters) if self.parameters is not None else None
-            ),
+            "interactions": (list(self.interactions) if self.interactions is not None else None),
+            "parameters": (dict(self.parameters) if self.parameters is not None else None),
             "count": self.count,
             "vicinity_cutoff": self.vicinity_cutoff,
             "receptor_selection": self.receptor_selection,
@@ -345,11 +337,7 @@ class InteractionProfiler:
             "ligand_use_segid": self.ligand_use_segid,
             "sdf_sanitize": self.sdf_sanitize,
             "receptor_guess_bonds": self.receptor_guess_bonds,
-            "receptor_vdwradii": (
-                dict(self.receptor_vdwradii)
-                if self.receptor_vdwradii is not None
-                else None
-            ),
+            "receptor_vdwradii": (dict(self.receptor_vdwradii) if self.receptor_vdwradii is not None else None),
             "suppress_mdanalysis_warnings": self.suppress_mdanalysis_warnings,
             "suppress_mdanalysis_info_logs": self.suppress_mdanalysis_info_logs,
             "progress": self.progress,
@@ -427,7 +415,8 @@ class InteractionProfiler:
                 self.vicinity_cutoff,
             )
 
-            _run_from_iterable_preserving_coordinates(fingerprint,
+            _run_from_iterable_preserving_coordinates(
+                fingerprint,
                 prolif_molecules,
                 protein_molecule,
                 residues=residues,
@@ -441,13 +430,9 @@ class InteractionProfiler:
             )
 
             fingerprint_df = fingerprint.to_dataframe(drop_empty=self.drop_empty)
-            fingerprint_df = self._rename_fingerprint_index(
-                fingerprint_df, molecule_names
-            )
+            fingerprint_df = self._rename_fingerprint_index(fingerprint_df, molecule_names)
 
-            interaction_df = flatten_ifp(
-                fingerprint.ifp, mol_names=molecule_names, mols=molecules
-            )
+            interaction_df = flatten_ifp(fingerprint.ifp, mol_names=molecule_names, mols=molecules)
 
             logger.info(
                 "Interaction tables built: fingerprint_shape=%s interaction_shape=%s",
@@ -607,9 +592,7 @@ class InteractionProfiler:
         }
         missing_columns = required_columns - set(poses.columns)
         if missing_columns:
-            raise ValueError(
-                f"Missing required pose-table columns: {sorted(missing_columns)}"
-            )
+            raise ValueError(f"Missing required pose-table columns: {sorted(missing_columns)}")
         if batch_size <= 0:
             batch_size = 1
 
@@ -648,9 +631,7 @@ class InteractionProfiler:
             if effective_pose_id_col != "pose_id":
                 working["pose_id"] = working[effective_pose_id_col]
 
-        receptor_paths = {
-            str(key): Path(value) for key, value in receptor_pdb_by_id.items()
-        }
+        receptor_paths = {str(key): Path(value) for key, value in receptor_pdb_by_id.items()}
         merged_blocks: List[pd.DataFrame] = []
         interaction_blocks: List[pd.DataFrame] = []
         summary_blocks: List[pd.DataFrame] = []
@@ -662,9 +643,7 @@ class InteractionProfiler:
         for receptor_value, receptor_df in working.groupby(receptor_col, sort=False):
             receptor_key = str(receptor_value)
             if receptor_key not in receptor_paths:
-                raise KeyError(
-                    f"No receptor PDB path provided for {receptor_col}={receptor_value!r}."
-                )
+                raise KeyError(f"No receptor PDB path provided for {receptor_col}={receptor_value!r}.")
 
             logger.info(
                 "Processing receptor group: receptor=%r n_poses=%d receptor_pdb=%s",
@@ -689,35 +668,50 @@ class InteractionProfiler:
                         f"Receptor conversion failed for {receptor_value!r}: {exc}"
                     ) from exc
                 pose_ids = receptor_df["pose_id"].astype(str).tolist()
-                errors.append({receptor_col: receptor_value, "batch_pose_ids": pose_ids,
-                    "stage": "receptor_conversion", "message": str(exc),
-                    "error_type": type(exc).__name__, "traceback": traceback.format_exc()})
+                errors.append(
+                    {
+                        receptor_col: receptor_value,
+                        "batch_pose_ids": pose_ids,
+                        "stage": "receptor_conversion",
+                        "message": str(exc),
+                        "error_type": type(exc).__name__,
+                        "traceback": traceback.format_exc(),
+                    }
+                )
                 # Failure is unknown, including for zero-contact queries and caches.
                 failed = receptor_df.copy()
                 failed["profiling_status"] = "failed"
                 failed["profiling_error"] = str(exc)
                 merged_blocks.append(failed)
-                for blocks, columns in ((interaction_blocks, ("interaction_events", "interaction_events_json")),
-                                        (summary_blocks, ("interaction_compact", "interaction_compact_json",
-                                                          "interaction_detail", "interaction_detail_json"))):
-                    frame = pd.DataFrame({"pose_id": pose_ids,
-                        "_pose_order": receptor_df["_pose_order"].tolist(),
-                        "has_interactions": [None] * len(pose_ids)})
+                for blocks, columns in (
+                    (interaction_blocks, ("interaction_events", "interaction_events_json")),
+                    (
+                        summary_blocks,
+                        (
+                            "interaction_compact",
+                            "interaction_compact_json",
+                            "interaction_detail",
+                            "interaction_detail_json",
+                        ),
+                    ),
+                ):
+                    frame = pd.DataFrame(
+                        {
+                            "pose_id": pose_ids,
+                            "_pose_order": receptor_df["_pose_order"].tolist(),
+                            "has_interactions": [None] * len(pose_ids),
+                        }
+                    )
                     for column in columns:
                         frame[column] = None
                     blocks.append(frame)
                 continue
 
             receptor_df = receptor_df.reset_index(drop=True)
-            for chunk_df in _iter_dataframe_chunks(
-                receptor_df, batch_size=effective_batch_size
-            ):
+            for chunk_df in _iter_dataframe_chunks(receptor_df, batch_size=effective_batch_size):
                 pose_ids = chunk_df["pose_id"].astype(str).tolist()
                 merged_chunk = chunk_df.copy()
-                if (
-                    effective_pose_id_col != "pose_id"
-                    and effective_pose_id_col in merged_chunk.columns
-                ):
+                if effective_pose_id_col != "pose_id" and effective_pose_id_col in merged_chunk.columns:
                     merged_chunk = merged_chunk.drop(columns=[effective_pose_id_col])
                 merged_blocks.append(merged_chunk)
 
@@ -728,9 +722,7 @@ class InteractionProfiler:
                     named_ligands = []
                     for pose_id, mol in zip(pose_ids, chunk_df[mol_col].tolist()):
                         if mol is None:
-                            raise ValueError(
-                                f"Encountered None molecule for pose {pose_id!r}."
-                            )
+                            raise ValueError(f"Encountered None molecule for pose {pose_id!r}.")
                         named_ligands.append((pose_id, mol))
 
                     logger.debug(
@@ -766,16 +758,15 @@ class InteractionProfiler:
                             effective_n_jobs,
                         )
 
-                        _run_from_iterable_preserving_coordinates(fingerprint,
+                        _run_from_iterable_preserving_coordinates(
+                            fingerprint,
                             prolif_molecules,
                             protein_molecule,
                             residues=residues,
                             progress=self.progress,
                             n_jobs=effective_n_jobs,
                         )
-                        events_df = flatten_ifp(
-                            fingerprint.ifp, mol_names=names, mols=None
-                        )
+                        events_df = flatten_ifp(fingerprint.ifp, mol_names=names, mols=None)
                         if not events_df.empty:
                             events_df = events_df.copy()
                             events_df["pose_id"] = events_df["mol_name"].astype(str)
@@ -795,12 +786,8 @@ class InteractionProfiler:
                             "_pose_order": chunk_df["_pose_order"].tolist(),
                         }
                     )
-                    event_rows = event_rows.merge(
-                        order_lookup, on="pose_id", how="left"
-                    )
-                    summary_rows = summary_rows.merge(
-                        order_lookup, on="pose_id", how="left"
-                    )
+                    event_rows = event_rows.merge(order_lookup, on="pose_id", how="left")
+                    summary_rows = summary_rows.merge(order_lookup, on="pose_id", how="left")
                     interaction_blocks.append(event_rows)
                     summary_blocks.append(summary_rows)
 
@@ -850,18 +837,14 @@ class InteractionProfiler:
                             mol_debug["has_conformers"] = "error"
                         try:
                             mol_debug["num_atoms"] = (
-                                mol.GetNumAtoms()
-                                if mol is not None and hasattr(mol, "GetNumAtoms")
-                                else None
+                                mol.GetNumAtoms() if mol is not None and hasattr(mol, "GetNumAtoms") else None
                             )
                         except Exception:
                             mol_debug["num_atoms"] = "error"
                         try:
                             mol_debug["mol_name"] = (
                                 mol.GetProp("_Name")
-                                if mol is not None
-                                and hasattr(mol, "HasProp")
-                                and mol.HasProp("_Name")
+                                if mol is not None and hasattr(mol, "HasProp") and mol.HasProp("_Name")
                                 else None
                             )
                         except Exception:
@@ -891,8 +874,7 @@ class InteractionProfiler:
 
                     if fail_fast:
                         raise InteractionProcessingError(
-                            f"Interaction processing failed for receptor {receptor_value!r} "
-                            f"and poses {pose_ids}"
+                            f"Interaction processing failed for receptor {receptor_value!r} and poses {pose_ids}"
                         ) from exc
 
                     fallback_events = pd.DataFrame(
@@ -925,11 +907,7 @@ class InteractionProfiler:
             if gc_collect:
                 gc.collect()
 
-        merged_df = (
-            pd.concat(merged_blocks, ignore_index=True)
-            if merged_blocks
-            else pd.DataFrame()
-        )
+        merged_df = pd.concat(merged_blocks, ignore_index=True) if merged_blocks else pd.DataFrame()
         interaction_df = (
             pd.concat(interaction_blocks, ignore_index=True)
             if interaction_blocks
@@ -961,12 +939,8 @@ class InteractionProfiler:
             merged_df = merged_df.sort_values("_pose_order").reset_index(drop=True)
             merged_df = merged_df.drop(columns=["_pose_order"], errors="ignore")
         if not interaction_df.empty:
-            interaction_df = interaction_df.sort_values("_pose_order").reset_index(
-                drop=True
-            )
-            interaction_df = interaction_df.drop(
-                columns=["_pose_order"], errors="ignore"
-            )
+            interaction_df = interaction_df.sort_values("_pose_order").reset_index(drop=True)
+            interaction_df = interaction_df.drop(columns=["_pose_order"], errors="ignore")
         if not summary_df.empty:
             summary_df = summary_df.sort_values("_pose_order").reset_index(drop=True)
             summary_df = summary_df.drop(columns=["_pose_order"], errors="ignore")
@@ -1010,9 +984,7 @@ class InteractionProfiler:
         )
 
     @staticmethod
-    def _rename_fingerprint_index(
-        fingerprint_df: pd.DataFrame, molecule_names: Sequence[str]
-    ) -> pd.DataFrame:
+    def _rename_fingerprint_index(fingerprint_df: pd.DataFrame, molecule_names: Sequence[str]) -> pd.DataFrame:
         """
         Replace the fingerprint dataframe index with molecule names when lengths match.
 
@@ -1034,9 +1006,7 @@ class InteractionProfiler:
         return renamed
 
 
-def _iter_dataframe_chunks(
-    frame: pd.DataFrame, *, batch_size: int
-) -> Iterator[pd.DataFrame]:
+def _iter_dataframe_chunks(frame: pd.DataFrame, *, batch_size: int) -> Iterator[pd.DataFrame]:
     """
     Yield dataframe slices of at most ``batch_size`` rows.
 

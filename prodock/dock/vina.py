@@ -168,8 +168,7 @@ class VinaEngine(DockBackend):
             from vina import Vina  # type: ignore
         except Exception as exc:  # pragma: no cover - depends on external install
             raise ImportError(
-                "VinaEngine requires the pip package 'vina'. "
-                "Install it with `pip install vina`."
+                "VinaEngine requires the pip package 'vina'. Install it with `pip install vina`."
             ) from exc
         return Vina
 
@@ -202,9 +201,7 @@ class VinaEngine(DockBackend):
             raise TypeError(f"{name} must contain numeric values") from exc
         return cast(Vec3, vec)
 
-    def set_receptor(
-        self, receptor_path: PathLike, *, validate: bool = False
-    ) -> "VinaEngine":
+    def set_receptor(self, receptor_path: PathLike, *, validate: bool = False) -> "VinaEngine":
         """
         Set the receptor structure file.
 
@@ -368,9 +365,7 @@ class VinaEngine(DockBackend):
             has_center = "center" in box
             has_size = "size" in box
             if has_center != has_size:
-                raise ValueError(
-                    "'box' must define both 'center' and 'size' when provided"
-                )
+                raise ValueError("'box' must define both 'center' and 'size' when provided")
 
             if has_center and has_size:
                 center = self._coerce_vec3(box["center"], name="box.center")
@@ -392,9 +387,7 @@ class VinaEngine(DockBackend):
 
         return self
 
-    def enable_autobox(
-        self, reference_file: PathLike, padding: Optional[float] = None
-    ) -> "VinaEngine":
+    def enable_autobox(self, reference_file: PathLike, padding: Optional[float] = None) -> "VinaEngine":
         """
         Reject autobox requests for the Python Vina backend.
 
@@ -662,9 +655,7 @@ class VinaEngine(DockBackend):
             encoding="utf-8",
         )
 
-    def run(
-        self, *, exhaustiveness: Optional[int] = None, n_poses: Optional[int] = None
-    ) -> "VinaEngine":
+    def run(self, *, exhaustiveness: Optional[int] = None, n_poses: Optional[int] = None) -> "VinaEngine":
         """
         Execute docking with the configured receptor, ligand, and search box.
 
@@ -713,11 +704,17 @@ class VinaEngine(DockBackend):
             else:
                 from .supervised import run_backend
             result = run_backend(self, {"exhaustiveness": exhaustiveness, "n_poses": n_poses}, self._timeout)
-            self._metadata = {**result["metadata"], "hard_timeout": self._timeout, "native_process_isolation": True}
+            self._metadata = {
+                **result["metadata"],
+                "hard_timeout": self._timeout,
+                "native_process_isolation": True,
+            }
             if self.reuse_maps:
                 self._metadata["persistent_native_worker"] = {
-                    "pid": result["pid"], "reused": result["worker_reused"],
-                    "contract": result["worker_contract"], "evidence": result.get("worker_evidence"),
+                    "pid": result["pid"],
+                    "reused": result["worker_reused"],
+                    "contract": result["worker_contract"],
+                    "evidence": result.get("worker_evidence"),
                 }
             self._last_called = result["called"]
             return self
@@ -729,17 +726,32 @@ class VinaEngine(DockBackend):
             nm = 9
 
         Vina = self._import_vina()
+
         @contextmanager
         def acquire():
             if self.reuse_maps:
                 from .vina_cache import context
-                with context(Vina, self._receptor, center=self._center, size=self._size,
-                             sf_name=self.sf_name, cpu=self._cpu, seed=self._seed,
-                             verbosity=self.verbosity, no_refine=self.no_refine) as value:
+
+                with context(
+                    Vina,
+                    self._receptor,
+                    center=self._center,
+                    size=self._size,
+                    sf_name=self.sf_name,
+                    cpu=self._cpu,
+                    seed=self._seed,
+                    verbosity=self.verbosity,
+                    no_refine=self.no_refine,
+                ) as value:
                     yield value
             else:
-                vina = Vina(sf_name=self.sf_name, cpu=self._cpu, seed=self._seed,
-                            verbosity=self.verbosity, no_refine=self.no_refine)
+                vina = Vina(
+                    sf_name=self.sf_name,
+                    cpu=self._cpu,
+                    seed=self._seed,
+                    verbosity=self.verbosity,
+                    no_refine=self.no_refine,
+                )
                 vina.set_receptor(str(self._receptor))
                 yield vina, {"hit": False, "storage": "disabled"}
 
@@ -751,7 +763,9 @@ class VinaEngine(DockBackend):
             setup_seconds = time.perf_counter() - started
             docking_started = time.perf_counter()
             _, captured_output = self._capture_native_output(
-                vina.dock, exhaustiveness=int(ex), n_poses=int(nm),
+                vina.dock,
+                exhaustiveness=int(ex),
+                n_poses=int(nm),
             )
             docking_seconds = time.perf_counter() - docking_started
             if self._out is not None:
@@ -776,10 +790,12 @@ class VinaEngine(DockBackend):
             int(nm),
         )
         if self.reuse_maps:
-            self._last_called = (f"VinaContext(receptor={str(self._receptor)!r}, center={self._center!r}, "
-                                 f"size={self._size!r}, seed={self._seed!r}, map_reuse={map_reuse!r})"
-                                 f".set_ligand_from_file({str(self._ligand)!r})"
-                                 f".dock(exhaustiveness={int(ex)}, n_poses={int(nm)})")
+            self._last_called = (
+                f"VinaContext(receptor={str(self._receptor)!r}, center={self._center!r}, "
+                f"size={self._size!r}, seed={self._seed!r}, map_reuse={map_reuse!r})"
+                f".set_ligand_from_file({str(self._ligand)!r})"
+                f".dock(exhaustiveness={int(ex)}, n_poses={int(nm)})"
+            )
         self._metadata = {
             "map_reuse": map_reuse,
             "setup_seconds": setup_seconds,

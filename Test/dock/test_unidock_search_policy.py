@@ -1,4 +1,5 @@
 """Explicit GPU search settings; fake records/executables, no docking claims."""
+
 from copy import deepcopy
 from dataclasses import asdict
 import json
@@ -26,18 +27,35 @@ class SearchPolicyTests(unittest.TestCase):
         self.exe.write_text("#!/bin/sh\nprintf 'Uni-Dock 1.2.0\\n'\n")
         self.exe.chmod(0o755)
         self.receipt = self.root / "capability.json"
-        self.receipt.write_text(json.dumps({"binary_sha256": file_digest(self.exe),
-                                           "capabilities": ["unidock_max_gpu_memory_respected"]}))
+        self.receipt.write_text(
+            json.dumps(
+                {"binary_sha256": file_digest(self.exe), "capabilities": ["unidock_max_gpu_memory_respected"]}
+            )
+        )
 
     def task(self, policy="legacy", chains=None, steps=None, index=0):
         options = {"search_policy": policy, "capability_receipt": str(self.receipt)}
         if steps is not None:
             options["max_step"] = steps
-        return asdict(DockTask(job_id=str(index), receptor_id="R", ligand_id=str(index),
-                              engine_name="unidock", receptor=str(self.input), ligand=str(self.input),
-                              center=(0, 0, 0), size=(20, 20, 20), cpu=1, seed=42,
-                              exhaustiveness=chains, n_poses=50, executable=str(self.exe),
-                              out_path=str(self.root / f"{index}.pdbqt"), engine_options=options))
+        return asdict(
+            DockTask(
+                job_id=str(index),
+                receptor_id="R",
+                ligand_id=str(index),
+                engine_name="unidock",
+                receptor=str(self.input),
+                ligand=str(self.input),
+                center=(0, 0, 0),
+                size=(20, 20, 20),
+                cpu=1,
+                seed=42,
+                exhaustiveness=chains,
+                n_poses=50,
+                executable=str(self.exe),
+                out_path=str(self.root / f"{index}.pdbqt"),
+                engine_options=options,
+            )
+        )
 
     def test_legacy_preserves_omitted_and_explicit_command_settings(self):
         for chains, steps in ((None, None), (8, None), (8, 100), (None, 100)):
@@ -74,13 +92,20 @@ class SearchPolicyTests(unittest.TestCase):
                 self.assertNotIn("--search_mode", command)
 
     def test_contradictions_fail_before_gpu_or_subprocess_access(self):
-        for policy, chains, steps in (("fast", 8, None), ("balanced", None, 20),
-                                     ("detailed", 384, 40), ("balanced", True, None),
-                                     ("fast", 128.0, None), ("fast", "128", None),
-                                     ("balanced", None, 40.0)):
+        for policy, chains, steps in (
+            ("fast", 8, None),
+            ("balanced", None, 20),
+            ("detailed", 384, 40),
+            ("balanced", True, None),
+            ("fast", 128.0, None),
+            ("fast", "128", None),
+            ("balanced", None, 40.0),
+        ):
             with self.subTest(policy=policy, chains=chains, steps=steps):
-                with patch("prodock.dock.unidock.gpu_owner") as owner, \
-                     patch("prodock.dock.unidock.run_captured") as runner:
+                with (
+                    patch("prodock.dock.unidock.gpu_owner") as owner,
+                    patch("prodock.dock.unidock.run_captured") as runner,
+                ):
                     with self.assertRaisesRegex(ValueError, "requires"):
                         run_task_batch([self.task(policy, chains, steps)])
                     owner.assert_not_called()
@@ -107,18 +132,22 @@ class SearchPolicyTests(unittest.TestCase):
 
     def test_oom_retry_preserves_resolved_policy_and_records_it(self):
         commands = []
+
         def fake_run(command, *, log, **kwargs):
             commands.append(command)
-            names = command[command.index("--gpu_batch") + 1:command.index("--dir")]
+            names = command[command.index("--gpu_batch") + 1 : command.index("--dir")]
             output = Path(command[command.index("--dir") + 1])
             complete = names[:1] if len(commands) == 1 else names
             for name in complete:
                 (output / (Path(name).stem + "_out.pdbqt")).write_text("MODEL 1\n" + ATOM + "ENDMDL\n")
             log.write_text("CUDA out of memory" if len(commands) == 1 else "success")
             return int(len(commands) == 1)
-        with patch.dict("os.environ", {"CUDA_VISIBLE_DEVICES": "GPU-test-search-policy"}), \
-             patch("prodock.dock.unidock.gpu_memory_budget", return_value={"budget_mib": 4096}), \
-             patch("prodock.dock.unidock.run_captured", fake_run):
+
+        with (
+            patch.dict("os.environ", {"CUDA_VISIBLE_DEVICES": "GPU-test-search-policy"}),
+            patch("prodock.dock.unidock.gpu_memory_budget", return_value={"budget_mib": 4096}),
+            patch("prodock.dock.unidock.run_captured", fake_run),
+        ):
             results = run_task_batch([self.task("balanced", index=i) for i in range(3)], own_gpu=False)
         self.assertEqual(len(commands), 3)
         for command in commands:

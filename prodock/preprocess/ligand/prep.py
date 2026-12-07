@@ -102,7 +102,6 @@ from __future__ import annotations
 import csv
 import json
 import hashlib
-import shutil
 import logging
 import re
 import tempfile
@@ -227,6 +226,7 @@ def _worker_initialize():
         os.environ[name] = "1"
     try:
         from threadpoolctl import threadpool_limits
+
         threadpool_limits(limits=1)
     except ImportError:
         pass
@@ -244,16 +244,20 @@ def _process_record_task(config, record):
 def _record_preparation_failure(record, error):
     """Keep a typed diagnosis bound to the original input and producer sources."""
     from .errors import preparation_failure
+
     diagnosis = preparation_failure(error)
     diagnosis["input_binding"] = {
-        "index": record.get("index"), "name": record.get("name"),
+        "index": record.get("index"),
+        "name": record.get("name"),
         "smiles_sha256": hashlib.sha256(str(record.get("smiles", "")).encode()).hexdigest(),
         "lineage": record.get("lineage"),
     }
     try:
         directory = Path(__file__).resolve().parent
-        diagnosis["source_sha256"] = {name: hashlib.sha256((directory/name).read_bytes()).hexdigest()
-                                      for name in ("prep.py", "errors.py", "audited.py", "policy.py")}
+        diagnosis["source_sha256"] = {
+            name: hashlib.sha256((directory / name).read_bytes()).hexdigest()
+            for name in ("prep.py", "errors.py", "audited.py", "policy.py")
+        }
     except OSError as source_error:
         diagnosis["source_binding_error"] = repr(source_error)
         diagnosis["failure_class"] = "infrastructure_or_unclassified"
@@ -436,9 +440,7 @@ class LigandPrep:
         self._parent_override = None
         self._override_reason = None
         self.reuse_cache_dir = reuse_cache_dir
-        self.output_dir: Optional[Path] = (
-            Path(output_dir) if output_dir is not None else None
-        )
+        self.output_dir: Optional[Path] = Path(output_dir) if output_dir is not None else None
         if self.output_dir is not None:
             self.output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -487,7 +489,11 @@ class LigandPrep:
         if max_pending is not None and (type(max_pending) is not int or max_pending < workers):
             raise ValueError("max_pending must be at least workers")
         allocation = os.environ.get("SLURM_CPUS_PER_TASK")
-        available = int(allocation) if allocation else (len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count())
+        available = (
+            int(allocation)
+            if allocation
+            else (len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count())
+        )
         if available and workers * self._embedding_workers > available:
             raise ValueError("workers exceeds the allocated CPU count")
         self.close()
@@ -504,15 +510,18 @@ class LigandPrep:
         if type(workers) is not int or workers not in (1, 2):
             raise ValueError("embedding workers must be 1 or 2")
         allocation = os.environ.get("SLURM_CPUS_PER_TASK")
-        available = int(allocation) if allocation else (len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count())
+        available = (
+            int(allocation)
+            if allocation
+            else (len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count())
+        )
         if available and workers * self._preparation_workers > available:
             raise ValueError("preparation workers times embedding workers exceeds allocation")
         self.close()
         self._embedding_workers = workers
         return self
 
-    def set_state_policy(self, policy="input", *, ph=None, ph_min=None,
-                         ph_max=None, max_states=4, precision=1.0):
+    def set_state_policy(self, policy="input", *, ph=None, ph_min=None, ph_max=None, max_states=4, precision=1.0):
         """Opt into bounded protonation; input chemistry remains the default.
 
         The Dimorphite policy expands each original row into up to four state
@@ -521,6 +530,7 @@ class LigandPrep:
         existing state rows must never be silently reused under a new policy.
         """
         from .states import StateOptions
+
         if ph is not None:
             if ph_min is not None or ph_max is not None:
                 raise ValueError("Specify ph or ph_min/ph_max, not both")
@@ -535,6 +545,7 @@ class LigandPrep:
     def _expand_state_records(self, selected):
         from .policy import select_parent
         from .states import generate_states
+
         expanded = []
         for rec in selected:
             if rec.get("state_generation") is not None:
@@ -544,23 +555,47 @@ class LigandPrep:
                 parsed = Chem.MolFromSmiles(rec["smiles"])
                 if parsed is None:
                     from .errors import PreparationError
-                    raise PreparationError("Invalid SMILES", failure_class="chemical_rejection",
-                                           reason_code="invalid_input_graph", stage="input_parsing")
-                parent, selection = select_parent(parsed, self._fragment_policy,
+
+                    raise PreparationError(
+                        "Invalid SMILES",
+                        failure_class="chemical_rejection",
+                        reason_code="invalid_input_graph",
+                        stage="input_parsing",
+                    )
+                parent, selection = select_parent(
+                    parsed,
+                    self._fragment_policy,
                     parent_override=rec.get("parent_override") or self._parent_override,
-                    override_reason=rec.get("override_reason") or self._override_reason)
-                states, report = generate_states(parent, rec["smiles"], options=self._state_options,
-                                                  original_id=rec.get("name") or rec["index"], original_index=rec["index"])
+                    override_reason=rec.get("override_reason") or self._override_reason,
+                )
+                states, report = generate_states(
+                    parent,
+                    rec["smiles"],
+                    options=self._state_options,
+                    original_id=rec.get("name") or rec["index"],
+                    original_index=rec["index"],
+                )
                 for state in states:
                     row = dict(rec)
-                    row.update(_state_parent=state["molecule"], fragment_selection=selection,
-                               lineage=state["lineage"], state_generation=report)
-                    row["name"] = (rec["name"] or str(rec["index"]).zfill(self.index_pad)) + ".state" + str(state["lineage"]["state_index"]).zfill(2)
+                    row.update(
+                        _state_parent=state["molecule"],
+                        fragment_selection=selection,
+                        lineage=state["lineage"],
+                        state_generation=report,
+                    )
+                    row["name"] = (
+                        (rec["name"] or str(rec["index"]).zfill(self.index_pad))
+                        + ".state"
+                        + str(state["lineage"]["state_index"]).zfill(2)
+                    )
                     expanded.append(row)
             except Exception as exc:
                 _record_preparation_failure(rec, exc)
-                rec.update(status="failed", error=f"{type(exc).__name__}: {exc}",
-                           state_generation={"policy": self._state_options.policy,"error":str(exc)})
+                rec.update(
+                    status="failed",
+                    error=f"{type(exc).__name__}: {exc}",
+                    state_generation={"policy": self._state_options.policy, "error": str(exc)},
+                )
                 expanded.append(rec)
         return expanded
 
@@ -574,7 +609,8 @@ class LigandPrep:
         if smiles is not None and (not isinstance(reason, str) or not reason.strip()):
             raise ValueError("An explicit parent override requires a reason")
         if (smiles, reason) != (self._parent_override, self._override_reason) and any(
-                r.get("state_generation", {}).get("policy") == "dimorphite" for r in self._records):
+            r.get("state_generation", {}).get("policy") == "dimorphite" for r in self._records
+        ):
             raise ValueError("Reload original inputs before changing parent selection after state expansion")
         self._parent_override, self._override_reason = smiles, reason
         return self
@@ -610,7 +646,8 @@ class LigandPrep:
         if policy not in {"known_salts", "strict"}:
             raise ValueError("fragment policy must be known_salts or strict")
         if policy != self._fragment_policy and any(
-                r.get("state_generation", {}).get("policy") == "dimorphite" for r in self._records):
+            r.get("state_generation", {}).get("policy") == "dimorphite" for r in self._records
+        ):
             raise ValueError("Reload original inputs before changing fragment policy after state expansion")
         self._fragment_policy = policy
         return self
@@ -690,9 +727,7 @@ class LigandPrep:
 
             proc = LigandPrep().set_embed_method("ETKDGv3")
         """
-        self._embed_algorithm = (
-            None if embed_algorithm is None else str(embed_algorithm)
-        )
+        self._embed_algorithm = None if embed_algorithm is None else str(embed_algorithm)
         logger.debug("Embed algorithm -> %r", self._embed_algorithm)
         return self
 
@@ -817,9 +852,7 @@ class LigandPrep:
         """
         key = (fmt or "").lower()
         if key not in self._EXT_MAP:
-            raise ValueError(
-                f"Unsupported output format {fmt!r}. Supported: {sorted(self._EXT_MAP)}"
-            )
+            raise ValueError(f"Unsupported output format {fmt!r}. Supported: {sorted(self._EXT_MAP)}")
         self._output_format = key
         logger.debug("Output format -> %r", key)
         return self
@@ -1090,9 +1123,7 @@ class LigandPrep:
         for i, row in enumerate(entries):
             smi = row.get(self.smiles_key) or row.get(self.smiles_key.lower())
             if smi is None:
-                raise KeyError(
-                    f"Entry {i} missing SMILES under key '{self.smiles_key}'"
-                )
+                raise KeyError(f"Entry {i} missing SMILES under key '{self.smiles_key}'")
             name = row.get(self.name_key) or row.get(self.name_key.lower()) or ""
             self._records.append(
                 {
@@ -1199,17 +1230,13 @@ class LigandPrep:
             if params is not None:
                 rc = AllChem.EmbedMolecule(working, params)
             else:
-                rc = AllChem.EmbedMolecule(
-                    working, randomSeed=int(self._conformer_seed)
-                )
+                rc = AllChem.EmbedMolecule(working, randomSeed=int(self._conformer_seed))
         except Exception:
             rc = -1
 
         if rc != 0:
             try:
-                rc = AllChem.EmbedMolecule(
-                    working, randomSeed=int(self._conformer_seed)
-                )
+                rc = AllChem.EmbedMolecule(working, randomSeed=int(self._conformer_seed))
             except Exception as exc:
                 raise RuntimeError(f"RDKit embedding failed: {exc}") from exc
 
@@ -1243,8 +1270,7 @@ class LigandPrep:
                         )
                     except Exception:
                         logger.debug(
-                            "Optimization failed with both UFF and MMFF; "
-                            "continuing with embedded coordinates."
+                            "Optimization failed with both UFF and MMFF; continuing with embedded coordinates."
                         )
 
         if not self._add_hs:
@@ -1290,14 +1316,20 @@ class LigandPrep:
         candidate = out_dir / f"{base}.{ext}"
         used = {Path(r["out_path"]).name for r in self._records if r.get("out_path")}
 
-        if not candidate.exists() and not (out_dir / f"{base}.preparation").exists() and f"{base}.{ext}" not in used:
+        if (
+            not candidate.exists()
+            and not (out_dir / f"{base}.preparation").exists()
+            and f"{base}.{ext}" not in used
+        ):
             return base
 
         suffix = 1
         while True:
             new_base = f"{base}_{suffix}"
-            if (not (out_dir / f"{new_base}.{ext}").exists()) and not (out_dir / f"{new_base}.preparation").exists() and (
-                f"{new_base}.{ext}" not in used
+            if (
+                (not (out_dir / f"{new_base}.{ext}").exists())
+                and not (out_dir / f"{new_base}.preparation").exists()
+                and (f"{new_base}.{ext}" not in used)
             ):
                 return new_base
             suffix += 1
@@ -1357,8 +1389,7 @@ class LigandPrep:
             backend = self._converter_backend or "obabel"
             if backend not in {"rdkit", "obabel"}:
                 logger.warning(
-                    "PDB conversion supports only backend='rdkit' or 'obabel'; "
-                    "overriding backend=%r to 'obabel'.",
+                    "PDB conversion supports only backend='rdkit' or 'obabel'; overriding backend=%r to 'obabel'.",
                     backend,
                 )
                 backend = "obabel"
@@ -1440,38 +1471,49 @@ class LigandPrep:
         for rec in selected:
             raw = _sanitize_filename(rec["name"]) if rec["name"] else str(rec["index"]).zfill(self.index_pad)
             base, suffix = raw, 0
-            while (f"{base}.{target_ext}" in reserved or
-                   (self.output_dir is not None and
-                    ((self.output_dir / f"{base}.{target_ext}").exists() or
-                     (self.output_dir / f"{base}.preparation").exists()))):
+            while f"{base}.{target_ext}" in reserved or (
+                self.output_dir is not None
+                and (
+                    (self.output_dir / f"{base}.{target_ext}").exists()
+                    or (self.output_dir / f"{base}.preparation").exists()
+                )
+            ):
                 suffix += 1
                 base = f"{raw}_{suffix}"
             if self._preparation_workers > 1:
                 rec["_reserved_base"] = base
                 reserved.add(f"{base}.{target_ext}")
-            rec["execution"] = {"workers": self._preparation_workers,
-                "filename_policy": "deterministic_input_reservation" if self._preparation_workers > 1 else "legacy_serial",
-                "chemistry_threads_per_worker": 1}
+            rec["execution"] = {
+                "workers": self._preparation_workers,
+                "filename_policy": "deterministic_input_reservation"
+                if self._preparation_workers > 1
+                else "legacy_serial",
+                "chemistry_threads_per_worker": 1,
+            }
         if self._preparation_workers == 1:
             for rec in selected:
                 self._process_one(rec)
         else:
             if self._executor is None:
-                self._executor = ProcessPoolExecutor(max_workers=self._preparation_workers,
-                    mp_context=multiprocessing.get_context("spawn"), initializer=_worker_initialize)
-            config = {k:v for k,v in self.__dict__.items()
-                      if k not in {"_records", "_executor"}}
+                self._executor = ProcessPoolExecutor(
+                    max_workers=self._preparation_workers,
+                    mp_context=multiprocessing.get_context("spawn"),
+                    initializer=_worker_initialize,
+                )
+            config = {k: v for k, v in self.__dict__.items() if k not in {"_records", "_executor"}}
             # A deterministic syntax-cost estimate needs no second chemistry parse.
             ordered = sorted(selected, key=lambda r: (-len(r["smiles"]), r["index"]))
             iterator = iter(ordered)
             pending = {}
+
             def submit_one():
                 rec = next(iterator, None)
                 if rec is None:
                     return False
                 pending[self._executor.submit(_process_record_task, config, dict(rec))] = rec
                 return True
-            for _ in range(min(len(ordered), self._max_pending or 2*self._preparation_workers)):
+
+            for _ in range(min(len(ordered), self._max_pending or 2 * self._preparation_workers)):
                 submit_one()
             while pending:
                 done, _ = wait(pending, return_when=FIRST_COMPLETED)
@@ -1481,8 +1523,9 @@ class LigandPrep:
                         rec.update(future.result())
                     except Exception as exc:
                         _record_preparation_failure(rec, exc)
-                        rec.update(status="failed", error=f"{type(exc).__name__}: {exc}",
-                                   out_path=None, molblock=None)
+                        rec.update(
+                            status="failed", error=f"{type(exc).__name__}: {exc}", out_path=None, molblock=None
+                        )
                     submit_one()
         for rec in selected:
             rec.pop("_reserved_base", None)
@@ -1513,7 +1556,14 @@ class LigandPrep:
             proc._process_one(record)
             print(record["status"])
         """
-        for key in ("preparation", "diagnostics", "engine_readiness", "failure_diagnosis", "failure_class", "output_publication"):
+        for key in (
+            "preparation",
+            "diagnostics",
+            "engine_readiness",
+            "failure_diagnosis",
+            "failure_class",
+            "output_publication",
+        ):
             rec.pop(key, None)
         idx = int(rec["index"])
         smi = str(rec["smiles"])
@@ -1523,16 +1573,16 @@ class LigandPrep:
         target_ext = self._EXT_MAP[self._output_format]
         raw_base = _sanitize_filename(name) if name else index_str
         base = rec.get("_reserved_base") or (
-            self._make_unique_base(raw_base, target_ext) if self.output_dir else raw_base)
+            self._make_unique_base(raw_base, target_ext) if self.output_dir else raw_base
+        )
 
         final_out: Optional[Path] = (
-            self.output_dir / f"{base}.{target_ext}"
-            if self.output_dir is not None
-            else None
+            self.output_dir / f"{base}.{target_ext}" if self.output_dir is not None else None
         )
 
         try:
             from .policy import select_parent
+
             if "_state_parent" in rec:
                 parent = rec.pop("_state_parent")
                 selection = rec["fragment_selection"]
@@ -1543,12 +1593,21 @@ class LigandPrep:
                 parsed = Chem.MolFromSmiles(smi)
                 if parsed is None:
                     from .errors import PreparationError
-                    raise PreparationError("Invalid SMILES", failure_class="chemical_rejection",
-                                           reason_code="invalid_input_graph", stage="input_parsing")
-                parent, selection = select_parent(parsed, self._fragment_policy,
+
+                    raise PreparationError(
+                        "Invalid SMILES",
+                        failure_class="chemical_rejection",
+                        reason_code="invalid_input_graph",
+                        stage="input_parsing",
+                    )
+                parent, selection = select_parent(
+                    parsed,
+                    self._fragment_policy,
                     parent_override=rec.get("parent_override") or self._parent_override,
-                    override_reason=rec.get("override_reason") or self._override_reason)
+                    override_reason=rec.get("override_reason") or self._override_reason,
+                )
                 from .states import generate_states
+
                 states, state_report = generate_states(parent, smi, original_id=name or idx, original_index=idx)
                 rec["lineage"] = states[0]["lineage"]
                 rec["state_generation"] = state_report
@@ -1557,32 +1616,61 @@ class LigandPrep:
             lineage = {**rec["lineage"], "state_generation": rec["state_generation"]}
             # Standard public preparation shares the audited recovery path;
             # custom algorithm/force-field settings retain their explicit route.
-            use_audited = (self._preparation_profile == "robust" and self._embed3d
-                           and self._optimize and self._add_hs
-                           and self._embed_algorithm == "ETKDGv3"
-                           and self._opt_method.upper() == "MMFF94")
+            use_audited = (
+                self._preparation_profile == "robust"
+                and self._embed3d
+                and self._optimize
+                and self._add_hs
+                and self._embed_algorithm == "ETKDGv3"
+                and self._opt_method.upper() == "MMFF94"
+            )
             if use_audited:
                 from .audited import prepare_ligand_result, write_prepared_ligand
                 from prodock.reuse import atomic_copy_exclusive as atomic_copy
+
                 format_options = {"output_format": "sdf"} if target_ext == "sdf" else {}
                 if self.reuse_cache_dir:
                     from .reuse import prepare_cached_result
+
                     result, prepared = prepare_cached_result(
-                        str(rec["smiles"]), cache_dir=self.reuse_cache_dir,
+                        str(rec["smiles"]),
+                        cache_dir=self.reuse_cache_dir,
                         output_dir=self.output_dir / f"{base}.preparation" if self.output_dir else None,
                         publication_policy=self._publication_policy,
-                        name=name or base, seed=self._conformer_seed, max_iterations=self._opt_max_iters,
-                        fragment_policy=self._fragment_policy, engine=self._engine,
-                        parent_mol=parent, fragment_info=selection, lineage=lineage,
-                        embedding_workers=self._embedding_workers, **format_options)
+                        name=name or base,
+                        seed=self._conformer_seed,
+                        max_iterations=self._opt_max_iters,
+                        fragment_policy=self._fragment_policy,
+                        engine=self._engine,
+                        parent_mol=parent,
+                        fragment_info=selection,
+                        lineage=lineage,
+                        embedding_workers=self._embedding_workers,
+                        **format_options,
+                    )
                 else:
-                    result = prepare_ligand_result(str(rec["smiles"]), name=name or base,
-                        seed=self._conformer_seed, max_iterations=self._opt_max_iters,
-                        fragment_policy=self._fragment_policy, engine=self._engine,
-                        parent_mol=parent, fragment_info=selection, lineage=lineage,
-                        embedding_workers=self._embedding_workers, **format_options)
-                    prepared = (write_prepared_ligand(result, self.output_dir / f"{base}.preparation", publication_policy=self._publication_policy)
-                                if self.output_dir else {**result.metadata, "artifacts_retained": False})
+                    result = prepare_ligand_result(
+                        str(rec["smiles"]),
+                        name=name or base,
+                        seed=self._conformer_seed,
+                        max_iterations=self._opt_max_iters,
+                        fragment_policy=self._fragment_policy,
+                        engine=self._engine,
+                        parent_mol=parent,
+                        fragment_info=selection,
+                        lineage=lineage,
+                        embedding_workers=self._embedding_workers,
+                        **format_options,
+                    )
+                    prepared = (
+                        write_prepared_ligand(
+                            result,
+                            self.output_dir / f"{base}.preparation",
+                            publication_policy=self._publication_policy,
+                        )
+                        if self.output_dir
+                        else {**result.metadata, "artifacts_retained": False}
+                    )
                 molecule = result.molecule
                 mb = Chem.MolToMolBlock(molecule)
                 rec["preparation"] = prepared
@@ -1640,12 +1728,11 @@ class LigandPrep:
             sdf_path = Path(tmp.name)
             tmp.close()
 
-            mol = molecule if use_audited else Chem.MolFromMolBlock(
-                mb, sanitize=False, removeHs=(not self._add_hs))
+            mol = (
+                molecule if use_audited else Chem.MolFromMolBlock(mb, sanitize=False, removeHs=(not self._add_hs))
+            )
             if mol is None:
-                raise RuntimeError(
-                    "Failed to parse MolBlock into RDKit Mol for writing."
-                )
+                raise RuntimeError("Failed to parse MolBlock into RDKit Mol for writing.")
 
             if name:
                 try:
@@ -1659,6 +1746,7 @@ class LigandPrep:
 
             if target_ext == "sdf":
                 from prodock.reuse import atomic_copy_exclusive as atomic_copy
+
                 rec["output_publication"] = atomic_copy(sdf_path, final_out)
                 sdf_path.unlink()
                 rec["out_path"] = final_out
@@ -1668,16 +1756,13 @@ class LigandPrep:
                 return
 
             from prodock.reuse import atomic_copy_exclusive as atomic_copy
+
             with tempfile.TemporaryDirectory(prefix=".convert-", dir=self.output_dir) as temporary:
                 staged = Path(temporary) / final_out.name
                 self._convert_intermediate_sdf(sdf_path, staged)
                 rec["output_publication"] = atomic_copy(staged, final_out)
 
-            if (
-                not self._keep_intermediate
-                and sdf_path.exists()
-                and sdf_path != final_out
-            ):
+            if not self._keep_intermediate and sdf_path.exists() and sdf_path != final_out:
                 try:
                     sdf_path.unlink()
                 except Exception:
@@ -1801,6 +1886,7 @@ class LigandPrep:
         Readiness describes the actual prepared format and available backend policy.
         """
         from .audited import engine_readiness_for_elements
+
         chosen_engine = self._engine if engine is None else engine
         paths, ledger = [], []
         counts = {}
@@ -1809,19 +1895,25 @@ class LigandPrep:
             publication_error = None
             if metadata.get("publication"):
                 from prodock.reuse import verify_publication
+
                 try:
                     completion = metadata["publication"]["manifest"]
-                    verify_publication(Path(completion["path"]).parent,
-                                       expected_manifest_sha256=completion["sha256"])
+                    verify_publication(
+                        Path(completion["path"]).parent, expected_manifest_sha256=completion["sha256"]
+                    )
                 except (OSError, ValueError, KeyError, TypeError) as error:
                     publication_error = repr(error)
             if record.get("output_publication"):
                 from prodock.reuse import file_hash
+
                 try:
                     published = record["output_publication"]
-                    if (Path(published["path"]).absolute() != Path(record["out_path"]).absolute()
-                        or published.get("mode") != "atomic_exclusive_file" or published.get("independent_copy") is not True
-                        or file_hash(published["path"]) != published["sha256"]):
+                    if (
+                        Path(published["path"]).absolute() != Path(record["out_path"]).absolute()
+                        or published.get("mode") != "atomic_exclusive_file"
+                        or published.get("independent_copy") is not True
+                        or file_hash(published["path"]) != published["sha256"]
+                    ):
                         raise ValueError("Published engine input changed")
                 except (OSError, ValueError, KeyError, TypeError) as error:
                     publication_error = repr(error)
@@ -1843,8 +1935,11 @@ class LigandPrep:
                         publication_error = repr(error)
             readiness = engine_readiness_for_elements(elements, chosen_engine, output_format=input_format)
             existing = record.get("engine_readiness") or metadata.get("engine_readiness") or {}
-            if (existing.get("engine") == chosen_engine and existing.get("ready") is False
-                    and existing.get("format", "pdbqt") == input_format):
+            if (
+                existing.get("engine") == chosen_engine
+                and existing.get("ready") is False
+                and existing.get("format", "pdbqt") == input_format
+            ):
                 readiness = existing
             if record.get("status") != "ok" or publication_error is not None:
                 status = "failed"
@@ -1855,14 +1950,26 @@ class LigandPrep:
             if status == "ready":
                 paths.append(Path(record["out_path"]))
             counts[status] = counts.get(status, 0) + 1
-            ledger.append({"index": record["index"], "name": record.get("name", ""),
-                "source_id": record.get("lineage", {}).get("source_id"),
-                "state_id": record.get("lineage", {}).get("state_id"),
-                "status": status, "readiness": readiness,
-                "out_path": str(record["out_path"]) if record.get("out_path") else None,
-                "error": record.get("error"), "publication_error": publication_error})
-        return {"engine": chosen_engine, "paths": paths, "records": ledger,
-                "counts": counts, "requested": len(self._records)}
+            ledger.append(
+                {
+                    "index": record["index"],
+                    "name": record.get("name", ""),
+                    "source_id": record.get("lineage", {}).get("source_id"),
+                    "state_id": record.get("lineage", {}).get("state_id"),
+                    "status": status,
+                    "readiness": readiness,
+                    "out_path": str(record["out_path"]) if record.get("out_path") else None,
+                    "error": record.get("error"),
+                    "publication_error": publication_error,
+                }
+            )
+        return {
+            "engine": chosen_engine,
+            "paths": paths,
+            "records": ledger,
+            "counts": counts,
+            "requested": len(self._records),
+        }
 
     @property
     def output_paths(self) -> List[Optional[Path]]:
@@ -1969,11 +2076,7 @@ class LigandPrep:
             proc = LigandPrep(output_dir=None).from_smiles_list(["CCO"]).process_all()
             print(proc.sdf_strings[0])
         """
-        return [
-            r["molblock"]
-            for r in self._records
-            if r.get("status") == "ok" and r.get("molblock")
-        ]
+        return [r["molblock"] for r in self._records if r.get("status") == "ok" and r.get("molblock")]
 
     @property
     def mols(self) -> List[Any]:

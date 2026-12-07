@@ -1,4 +1,5 @@
 """End-to-end storage, narrow SQL and reproducible investigation contracts."""
+
 import base64
 import hashlib
 import json
@@ -20,25 +21,47 @@ def make_result():
     mol.SetProp("custom", "retained")
     for _ in range(2):
         mol.AddConformer(Chem.Conformer(3), assignId=True)
-    frame = pd.DataFrame([
-        dict(pose_id=f"p{i}", receptor_id="R1" if i < 5 else "R2", ligand_id=f"L{i % 5}",
-             engine="vina", pose_rank=1, affinity=-8.0, mol=mol,
-             pose_metadata={"user_note": "keep"}) for i in range(6)
-    ])
-    event = dict(indices={"ligand": [0, 1], "protein": [23]},
-                 parent_indices={"ligand": [3, 4], "protein": [123]},
-                 distance=2.9, angle=155.0, ligand_residue="LIG1",
-                 metadata={"custom": "geometry"})
+    frame = pd.DataFrame(
+        [
+            dict(
+                pose_id=f"p{i}",
+                receptor_id="R1" if i < 5 else "R2",
+                ligand_id=f"L{i % 5}",
+                engine="vina",
+                pose_rank=1,
+                affinity=-8.0,
+                mol=mol,
+                pose_metadata={"user_note": "keep"},
+            )
+            for i in range(6)
+        ]
+    )
+    event = dict(
+        indices={"ligand": [0, 1], "protein": [23]},
+        parent_indices={"ligand": [3, 4], "protein": [123]},
+        distance=2.9,
+        angle=155.0,
+        ligand_residue="LIG1",
+        metadata={"custom": "geometry"},
+    )
     detail = {"HBDonor": {"MET10.A": [event, {**event, "distance": 3.1}]}}
-    summary = pd.DataFrame([
-        {"pose_id": f"p{i}", "interaction_detail": detail if i in (0, 5) else None,
-         "interaction_compact": {"HBDonor": ["MET10.A"]} if i in (0, 5) else None}
-        for i in range(4)
-    ] + [{"pose_id": "p5", "interaction_detail": detail,
-          "interaction_compact": {"HBDonor": ["MET10.A"]}}])
-    return PoseInteractionTableResult(merged_df=frame, summary_df=summary,
+    summary = pd.DataFrame(
+        [
+            {
+                "pose_id": f"p{i}",
+                "interaction_detail": detail if i in (0, 5) else None,
+                "interaction_compact": {"HBDonor": ["MET10.A"]} if i in (0, 5) else None,
+            }
+            for i in range(4)
+        ]
+        + [{"pose_id": "p5", "interaction_detail": detail, "interaction_compact": {"HBDonor": ["MET10.A"]}}]
+    )
+    return PoseInteractionTableResult(
+        merged_df=frame,
+        summary_df=summary,
         errors=[{"batch_pose_ids": ["p2"], "error_type": "ValueError", "message": "bad input"}],
-        settings={"test": True})
+        settings={"test": True},
+    )
 
 
 @pytest.fixture
@@ -58,15 +81,17 @@ def test_normal_run_persists_details_and_status(tmp_path):
     result = make_result()
     pipeline = ProDockPipeline(tmp_path, progress=False, log_colored=False)
     campaign_path = tmp_path / "campaign.json"
-    campaign_path.write_text('{}')
-    with (patch.object(pipeline, "prepare_receptors", return_value=[]),
-          patch.object(pipeline, "prepare_ligands", return_value=tmp_path),
-          patch.object(pipeline, "build_campaign", return_value={}),
-          patch.object(pipeline, "save_campaign", return_value=campaign_path),
-          patch("prodock.core.BatchConfig.from_file") as config,
-          patch("prodock.core.BatchDock.run_from_config", return_value=[]),
-          patch.object(pipeline, "crawl_poses", return_value=result.merged_df) as crawl,
-          patch.object(pipeline, "extract_interactions", return_value=(result, {}))):
+    campaign_path.write_text("{}")
+    with (
+        patch.object(pipeline, "prepare_receptors", return_value=[]),
+        patch.object(pipeline, "prepare_ligands", return_value=tmp_path),
+        patch.object(pipeline, "build_campaign", return_value={}),
+        patch.object(pipeline, "save_campaign", return_value=campaign_path),
+        patch("prodock.core.BatchConfig.from_file"),
+        patch("prodock.core.BatchDock.run_from_config", return_value=[]),
+        patch.object(pipeline, "crawl_poses", return_value=result.merged_df) as crawl,
+        patch.object(pipeline, "extract_interactions", return_value=(result, {})),
+    ):
         output = pipeline.run(ligand_dir=tmp_path, extract_interaction=True)
         crawl.assert_called_once_with(backend="auto")
     with PoseQuery(output.db_path) as q:
@@ -112,10 +137,15 @@ def test_narrow_projections_and_geometry(stored, kind):
         interactions = q.interactions if kind == "query" else q.query_interactions
         expected = summary()
         expected_fp = fingerprint(mode="count")
+
         def deny_wide(action, table, column, database, trigger):
-            if action == sqlite3.SQLITE_READ and ((table == "interactions" and (column.endswith("_json") or column in {"angle", "distance"})) or (table == "poses" and column == "mol_blob")):
+            if action == sqlite3.SQLITE_READ and (
+                (table == "interactions" and (column.endswith("_json") or column in {"angle", "distance"}))
+                or (table == "poses" and column == "mol_blob")
+            ):
                 return sqlite3.SQLITE_DENY
             return sqlite3.SQLITE_OK
+
         q.connection.set_authorizer(deny_wide)
         try:
             assert summary() == expected
@@ -132,14 +162,18 @@ def test_narrow_projections_and_geometry(stored, kind):
                 interactions(**bounds)
 
 
-RULES = {"R1": {"residue_id": "MET10.A", "interaction_type": "HBDonor", "distance_max": 3.0},
-         "R2": {"residue_id": "MET10.A", "interaction_type": "HBDonor", "distance_max": 3.0}}
+RULES = {
+    "R1": {"residue_id": "MET10.A", "interaction_type": "HBDonor", "distance_max": 3.0},
+    "R2": {"residue_id": "MET10.A", "interaction_type": "HBDonor", "distance_max": 3.0},
+}
 
 
 def test_investigation_and_comparison(stored):
     with PoseQuery(stored) as q:
         rows = q.investigate_contacts(contacts_by_receptor=RULES, affinity_threshold=-7).set_index("pose_id")
-        assert rows.contact_state.to_dict() == dict(p0="present", p1="absent", p2="unknown", p3="unknown", p4="unknown", p5="present")
+        assert rows.contact_state.to_dict() == dict(
+            p0="present", p1="absent", p2="unknown", p3="unknown", p4="unknown", p5="present"
+        )
         assert rows.loc["p0", "matching_events"] == 1
         assert rows.loc["p0", "stored_events"] == 2
         assert q.investigate_contacts(contacts_by_receptor=RULES, affinity_threshold=-10).empty
@@ -163,7 +197,10 @@ def test_lossless_export_and_atomic_failure(stored, tmp_path):
             assert base64.b64decode(row["mol_blob"]) == raw["mol_blob"]
             assert row["metadata_json"] == raw["metadata_json"]
         events = [json.loads(line) for line in (output / "events.jsonl").read_text().splitlines()]
-        assert events == [dict(row) for row in q.connection.execute("SELECT * FROM interactions ORDER BY pose_db_id, interaction_id")]
+        assert events == [
+            dict(row)
+            for row in q.connection.execute("SELECT * FROM interactions ORDER BY pose_db_id, interaction_id")
+        ]
         with pytest.raises(FileExistsError):
             q.export_investigation(output, contacts_by_receptor=RULES)
         with patch("prodock.database.investigation.deserialize_mol", side_effect=KeyboardInterrupt):
@@ -210,8 +247,9 @@ def test_failed_replacement_clears_previous_events(stored):
 
 def test_merged_evidence_not_mislabelled_complete(stored):
     result = make_result()
-    frame, payload, _ = prepare_interaction_storage(result.merged_df, result, enabled=True,
-                                                    replace_interactions=False)
+    frame, payload, _ = prepare_interaction_storage(
+        result.merged_df, result, enabled=True, replace_interactions=False
+    )
     with PoseDatabase(stored) as db:
         db.insert_dataframe(frame, interactions_by_pose=payload, replace_interactions=False)
     with PoseQuery(stored) as q:
@@ -221,15 +259,17 @@ def test_merged_evidence_not_mislabelled_complete(stored):
 
 def test_export_uses_one_snapshot(stored, tmp_path):
     from prodock.database import investigation
+
     original = investigation.investigate_contacts
+
     def select_then_change(query, **request):
         selection = original(query, **request)
         with sqlite3.connect(stored) as other:
             other.execute("UPDATE interactions SET distance=99")
         return selection
+
     with PoseQuery(stored) as q, patch.object(investigation, "investigate_contacts", select_then_change):
-        output = q.export_investigation(tmp_path / "snapshot", contacts_by_receptor=RULES,
-                                       contact_state="present")
+        output = q.export_investigation(tmp_path / "snapshot", contacts_by_receptor=RULES, contact_state="present")
     events = [json.loads(line) for line in (output / "events.jsonl").read_text().splitlines()]
     assert len(events) == 4
     assert {e["distance"] for e in events} == {2.9, 3.1}

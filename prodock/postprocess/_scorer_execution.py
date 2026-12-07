@@ -1,4 +1,5 @@
 """Shared scorer subprocess execution with owned cleanup and separate streams."""
+
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -18,9 +19,14 @@ def cancellation_scope():
     escaped descendants when the caller is killed; portable mode owns its group.
     """
     previous = None
-    if threading.current_thread() is threading.main_thread() and signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
+    if (
+        threading.current_thread() is threading.main_thread()
+        and signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
+    ):
+
         def interrupt(signum, frame):
             raise KeyboardInterrupt("Scorer execution terminated")
+
         previous = signal.signal(signal.SIGTERM, interrupt)
     try:
         yield
@@ -40,8 +46,9 @@ def capture_scorer(command, *, timeout, device=None, log_directory=None, calls=N
     from ..dock.gpu_common import run_captured
     from ..dock.runtime import atomic_json, file_digest, gpu_owner
 
-    if output_limit_bytes is not None and (isinstance(output_limit_bytes, bool)
-            or not isinstance(output_limit_bytes, int) or output_limit_bytes < 1):
+    if output_limit_bytes is not None and (
+        isinstance(output_limit_bytes, bool) or not isinstance(output_limit_bytes, int) or output_limit_bytes < 1
+    ):
         raise ValueError("execution_output_limit_bytes must be a positive integer or None")
     if log_directory is not None:
         parent = Path(log_directory)
@@ -52,29 +59,42 @@ def capture_scorer(command, *, timeout, device=None, log_directory=None, calls=N
         temporary = tempfile.TemporaryDirectory(prefix="prodock-scorer-")
         directory = Path(temporary.name)
     stdout_path, stderr_path = directory / "stdout.log", directory / "stderr.log"
-    record = {"command": [str(arg) for arg in command], "logs_retained": temporary is None,
-              "directory": str(directory), "returncode": None, "status": "not_started"}
+    record = {
+        "command": [str(arg) for arg in command],
+        "logs_retained": temporary is None,
+        "directory": str(directory),
+        "returncode": None,
+        "status": "not_started",
+    }
     began = time.monotonic()
     failure = None
     try:
         with cancellation_scope(), gpu_owner(device):
             code = run_captured(command, log=stdout_path, stderr_log=stderr_path, timeout=timeout)
         record.update(returncode=code, status="completed" if code == 0 else "command_failed")
-        if output_limit_bytes is not None and stdout_path.stat().st_size + stderr_path.stat().st_size > output_limit_bytes:
+        if (
+            output_limit_bytes is not None
+            and stdout_path.stat().st_size + stderr_path.stat().st_size > output_limit_bytes
+        ):
             raise RuntimeError("Scorer diagnostic output exceeds the explicitly selected output byte limit")
         # subprocess.run(text=True) and Path.read_text both retain locale-based,
         # strict text decoding and universal-newline semantics.
         return code, stdout_path.read_text(), stderr_path.read_text()
     except BaseException as error:
         failure = error
-        record.update(status="interrupted" if isinstance(error, KeyboardInterrupt) else "execution_failed",
-                      error={"type":type(error).__name__, "message":str(error)})
+        record.update(
+            status="interrupted" if isinstance(error, KeyboardInterrupt) else "execution_failed",
+            error={"type": type(error).__name__, "message": str(error)},
+        )
         raise
     finally:
         record["seconds"] = time.monotonic() - began
         try:
-            record["logs"] = {name:{"path":str(path), "bytes":path.stat().st_size, "sha256":file_digest(path)}
-                              for name,path in (("stdout",stdout_path),("stderr",stderr_path)) if path.is_file()}
+            record["logs"] = {
+                name: {"path": str(path), "bytes": path.stat().st_size, "sha256": file_digest(path)}
+                for name, path in (("stdout", stdout_path), ("stderr", stderr_path))
+                if path.is_file()
+            }
             receipt = stdout_path.with_name(stdout_path.name + ".process.json")
             record["process_receipt"] = json.loads(receipt.read_text()) if receipt.is_file() else None
             if calls is not None:

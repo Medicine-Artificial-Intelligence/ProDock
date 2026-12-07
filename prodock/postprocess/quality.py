@@ -4,6 +4,7 @@ Optional dependency: ``pip install prodock[quality]``. Failed checks are retaine
 missing checks are unknown and cannot pass a selection rule. Poses are never
 minimized, repaired or removed by this adapter.
 """
+
 from dataclasses import dataclass
 from pathlib import Path
 import copy
@@ -42,8 +43,11 @@ class QualityReport:
         checks = list(required_checks)
         if not checks or any(not isinstance(c, str) for c in checks):
             raise ValueError("Specify at least one named boolean quality check")
-        return [r["pose_id"] for r in self.records if r["status"] == "checked"
-                and all(r["diagnostics"].get(c) is True for c in checks)]
+        return [
+            r["pose_id"]
+            for r in self.records
+            if r["status"] == "checked" and all(r["diagnostics"].get(c) is True for c in checks)
+        ]
 
     def to_dataframe(self):
         return pd.DataFrame(self.records)
@@ -53,14 +57,15 @@ class QualityReport:
         destination.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
             source = Path(temporary) / "report.json"
-            source.write_text(json.dumps({"provenance": self.provenance, "records": self.records},
-                                         indent=2, allow_nan=False) + "\n")
+            source.write_text(
+                json.dumps({"provenance": self.provenance, "records": self.records}, indent=2, allow_nan=False)
+                + "\n"
+            )
             atomic_copy(source, destination)
         return destination
 
 
-def check_pose_quality(poses, receptors, *, config="dock", reuse_cache_dir=None,
-                       on_error="raise"):
+def check_pose_quality(poses, receptors, *, config="dock", reuse_cache_dir=None, on_error="raise"):
     """Check each uniquely identified pose, retaining all numeric/boolean outputs.
 
     Receptors maps receptor_id to PDB paths. ``config='mol'`` permits no receptor.
@@ -69,6 +74,7 @@ def check_pose_quality(poses, receptors, *, config="dock", reuse_cache_dir=None,
     Cached diagnostic reports remain separate from any user exclusion policy.
     """
     from posebusters import PoseBusters
+
     if on_error not in {"raise", "record"}:
         raise ValueError("on_error must be raise or record")
     if not isinstance(config, dict) and config not in {"dock", "mol"}:
@@ -83,9 +89,13 @@ def check_pose_quality(poses, receptors, *, config="dock", reuse_cache_dir=None,
     resolved = copy.deepcopy(buster.config)
     resolved.update(top_n=None, max_workers=0)
     buster.config = resolved
-    recipe = {"stage": "quality-v1", "config": resolved,
-              "ignored_location_properties": ["source_file"],
-              "versions": versions("posebusters", "rdkit", "numpy"), "adapter": file_hash(__file__)}
+    recipe = {
+        "stage": "quality-v1",
+        "config": resolved,
+        "ignored_location_properties": ["source_file"],
+        "versions": versions("posebusters", "rdkit", "numpy"),
+        "adapter": file_hash(__file__),
+    }
     cache = ArtifactCache(Path(reuse_cache_dir) / "quality") if reuse_cache_dir else None
     records = []
     with tempfile.TemporaryDirectory(prefix="prodock-quality-") as temporary:
@@ -99,8 +109,11 @@ def check_pose_quality(poses, receptors, *, config="dock", reuse_cache_dir=None,
                 identity_mol = Chem.Mol(mol)
                 if identity_mol.HasProp("source_file"):
                     identity_mol.ClearProp("source_file")
-                mol_hash = hashlib.sha256(identity_mol.ToBinary(Chem.PropertyPickleOptions.AllProps |
-                                                       Chem.PropertyPickleOptions.CoordsAsDouble)).hexdigest()
+                mol_hash = hashlib.sha256(
+                    identity_mol.ToBinary(
+                        Chem.PropertyPickleOptions.AllProps | Chem.PropertyPickleOptions.CoordsAsDouble
+                    )
+                ).hexdigest()
                 rid = row["receptor_id"]
                 if rid not in snapshots:
                     source = receptors.get(rid)
@@ -130,12 +143,27 @@ def check_pose_quality(poses, receptors, *, config="dock", reuse_cache_dir=None,
                     if cache:
                         with cache.lock(key):
                             cache.put(key, {"diagnostics": diagnostics})
-                records.append({"pose_id": row["pose_id"], "receptor_id": rid, "status": "checked",
-                                "diagnostics": diagnostics, "molecule_sha256": mol_hash,
-                                "receptor_sha256": receptor_hash, "reuse": {"hit": bool(cached), "key": key}})
+                records.append(
+                    {
+                        "pose_id": row["pose_id"],
+                        "receptor_id": rid,
+                        "status": "checked",
+                        "diagnostics": diagnostics,
+                        "molecule_sha256": mol_hash,
+                        "receptor_sha256": receptor_hash,
+                        "reuse": {"hit": bool(cached), "key": key},
+                    }
+                )
             except Exception as exc:
                 if on_error == "raise":
                     raise
-                records.append({"pose_id": row["pose_id"], "receptor_id": row["receptor_id"],
-                                "status": "error", "diagnostics": {}, "error": str(exc)})
+                records.append(
+                    {
+                        "pose_id": row["pose_id"],
+                        "receptor_id": row["receptor_id"],
+                        "status": "error",
+                        "diagnostics": {},
+                        "error": str(exc),
+                    }
+                )
     return QualityReport(records, recipe)

@@ -1,4 +1,5 @@
 """Opt-in Uni-Dock 1.2 CUDA search, using prepared PDBQT without conversion."""
+
 from __future__ import annotations
 
 from dataclasses import asdict
@@ -12,8 +13,15 @@ import tempfile
 import time
 
 from .common_binary import BaseBinaryEngine
-from .gpu_common import (atomic_copy, complete_pdbqt_output, gpu_memory_budget,
-                         require_version, run_captured, validate_pdbqt, verify_capability_receipt)
+from .gpu_common import (
+    atomic_copy,
+    complete_pdbqt_output,
+    gpu_memory_budget,
+    require_version,
+    run_captured,
+    validate_pdbqt,
+    verify_capability_receipt,
+)
 from .runtime import compatibility_key, gpu_device, gpu_owner
 
 
@@ -36,8 +44,11 @@ def resolve_search_policy(task):
     selecting a named GPU policy. The returned payload is a copy and resolution
     is idempotent, including its provenance.
     """
-    payload = {**task, "engine_options": dict(task.get("engine_options") or {}),
-               "execution_context": dict(task.get("execution_context") or {})}
+    payload = {
+        **task,
+        "engine_options": dict(task.get("engine_options") or {}),
+        "execution_context": dict(task.get("execution_context") or {}),
+    }
     options = payload["engine_options"]
     policy = options.get("search_policy", "legacy")
     if not isinstance(policy, str) or policy not in {"legacy", "custom", *_SEARCH_POLICIES}:
@@ -45,11 +56,15 @@ def resolve_search_policy(task):
     chains, steps = payload.get("exhaustiveness"), options.get("max_step")
     if policy in _SEARCH_POLICIES:
         expected_chains, expected_steps = _SEARCH_POLICIES[policy]
-        for value, expected, name in ((chains, expected_chains, "exhaustiveness"),
-                                      (steps, expected_steps, "max_step")):
+        for value, expected, name in (
+            (chains, expected_chains, "exhaustiveness"),
+            (steps, expected_steps, "max_step"),
+        ):
             if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value != expected):
-                raise ValueError(f"Uni-Dock search_policy={policy!r} requires {name}=None or {expected}; "
-                                 f"received {value!r}. Clear inherited CPU search settings explicitly.")
+                raise ValueError(
+                    f"Uni-Dock search_policy={policy!r} requires {name}=None or {expected}; "
+                    f"received {value!r}. Clear inherited CPU search settings explicitly."
+                )
         chains, steps = expected_chains, expected_steps
         payload["exhaustiveness"], options["max_step"] = chains, steps
     elif policy == "custom":
@@ -78,7 +93,19 @@ def resolve_search_policy(task):
 class UniDockEngine(BaseBinaryEngine):
     exe_name = "unidock"
     supports_autobox = False
-    allowed_engine_options = {"device", "headroom", "capability_receipt", "search_policy", "max_step", "refine_step", "energy_range", "min_rmsd", "scoring", "cpu", "seed"}
+    allowed_engine_options = {
+        "device",
+        "headroom",
+        "capability_receipt",
+        "search_policy",
+        "max_step",
+        "refine_step",
+        "energy_range",
+        "min_rmsd",
+        "scoring",
+        "cpu",
+        "seed",
+    }
     flag_map = {k: v for k, v in BaseBinaryEngine.flag_map.items() if k not in {"ligand", "out", "log"}}
 
     def __init__(self):
@@ -111,13 +138,26 @@ class UniDockEngine(BaseBinaryEngine):
         raise ValueError("Uni-Dock raw arguments are disabled; use explicit adapter options")
 
     def _batch_command(self, inputs, directory, budget):
-        resolved = resolve_search_policy({"exhaustiveness": self._exhaustiveness,
-                                          "engine_options": {"search_policy": self.search_policy,
-                                                             "max_step": self.max_step}})
+        resolved = resolve_search_policy(
+            {
+                "exhaustiveness": self._exhaustiveness,
+                "engine_options": {"search_policy": self.search_policy, "max_step": self.max_step},
+            }
+        )
         cmd = super()._build_cmd(override_exhaustiveness=resolved.get("exhaustiveness"))
         cmd[0] = self._resolve_executable()
-        cmd += ["--gpu_batch", *map(str, inputs), "--dir", str(directory),
-                "--device_id", str(self.device), "--max_gpu_memory", str(budget), "--scoring", self.scoring]
+        cmd += [
+            "--gpu_batch",
+            *map(str, inputs),
+            "--dir",
+            str(directory),
+            "--device_id",
+            str(self.device),
+            "--max_gpu_memory",
+            str(budget),
+            "--scoring",
+            self.scoring,
+        ]
         for name in ("max_step", "refine_step", "energy_range", "min_rmsd"):
             value = resolved["engine_options"].get("max_step") if name == "max_step" else getattr(self, name)
             if value is not None:
@@ -127,15 +167,39 @@ class UniDockEngine(BaseBinaryEngine):
     def run(self, *, exhaustiveness=None, n_poses=None):
         self._validate_ready()
         from .batch import DockTask
-        task = DockTask(job_id="single", receptor_id="single", ligand_id="single", engine_name="unidock",
-                        receptor=str(self._receptor), ligand=str(self._ligand), center=self._center, size=self._size,
-                        exhaustiveness=exhaustiveness if exhaustiveness is not None else self._exhaustiveness,
-                        n_poses=n_poses if n_poses is not None else self._num_modes,
-                        cpu=self._cpu, seed=self._seed, executable=self._resolve_executable(),
-                        out_path=str(self._out) if self._out else None, log_path=str(self._log) if self._log else None,
-                        timeout=self._timeout,
-                        engine_options={name: getattr(self, name) for name in
-                                        ("device", "headroom", "capability_receipt", "search_policy", "max_step", "refine_step", "energy_range", "min_rmsd", "scoring")})
+
+        task = DockTask(
+            job_id="single",
+            receptor_id="single",
+            ligand_id="single",
+            engine_name="unidock",
+            receptor=str(self._receptor),
+            ligand=str(self._ligand),
+            center=self._center,
+            size=self._size,
+            exhaustiveness=exhaustiveness if exhaustiveness is not None else self._exhaustiveness,
+            n_poses=n_poses if n_poses is not None else self._num_modes,
+            cpu=self._cpu,
+            seed=self._seed,
+            executable=self._resolve_executable(),
+            out_path=str(self._out) if self._out else None,
+            log_path=str(self._log) if self._log else None,
+            timeout=self._timeout,
+            engine_options={
+                name: getattr(self, name)
+                for name in (
+                    "device",
+                    "headroom",
+                    "capability_receipt",
+                    "search_policy",
+                    "max_step",
+                    "refine_step",
+                    "energy_range",
+                    "min_rmsd",
+                    "scoring",
+                )
+            },
+        )
         # Direct and SingleDock calls acquire ownership too. A verified outer
         # BatchDock lease is reused by the runtime without nested locking.
         result = run_task_batch([asdict(task)])[0]
@@ -188,6 +252,7 @@ def run_task_batch(tasks, *, own_gpu=True):
     is an empirical qualification question, not an adapter guarantee.
     """
     from .batch import DockResult
+
     if not tasks:
         return []
     tasks = [resolve_search_policy(task) for task in tasks]
@@ -201,15 +266,29 @@ def run_task_batch(tasks, *, own_gpu=True):
             return run_task_batch(tasks, own_gpu=False)
     started = time.monotonic()
     results = {}
+
     def result(task, success, error=None, metadata=None, called=None):
-        return asdict(DockResult(**{k: task.get(k) for k in ("job_id", "receptor_id", "engine_name", "ligand_id", "out_path", "log_path")},
-                                success=success, error=error, called=called, elapsed=time.monotonic() - started,
-                                metadata=metadata or {}))
+        return asdict(
+            DockResult(
+                **{
+                    k: task.get(k)
+                    for k in ("job_id", "receptor_id", "engine_name", "ligand_id", "out_path", "log_path")
+                },
+                success=success,
+                error=error,
+                called=called,
+                elapsed=time.monotonic() - started,
+                metadata=metadata or {},
+            )
+        )
+
     try:
         engine = _configured(tasks[0])
         executable = engine._resolve_executable()
         version = require_version(executable, "1.2.0")
-        receipt = verify_capability_receipt(engine.capability_receipt, executable, "unidock_max_gpu_memory_respected")
+        receipt = verify_capability_receipt(
+            engine.capability_receipt, executable, "unidock_max_gpu_memory_respected"
+        )
         memory = gpu_memory_budget(engine.device, engine.headroom)
         valid = []
         atoms = {}
@@ -232,6 +311,7 @@ def run_task_batch(tasks, *, own_gpu=True):
                 shutil.copyfile(task["ligand"], ligand)
                 prepared[task["job_id"]] = ligand
             attempt_count = 0
+
             def execute(remaining, depth=0):
                 nonlocal attempt_count
                 if not remaining:
@@ -240,15 +320,28 @@ def run_task_batch(tasks, *, own_gpu=True):
                 output = work / f"attempt-{attempt_count}"
                 output.mkdir()
                 log = output / "engine.log"
-                command = engine._batch_command([prepared[t["job_id"]] for t in remaining], output, memory["budget_mib"])
+                command = engine._batch_command(
+                    [prepared[t["job_id"]] for t in remaining], output, memory["budget_mib"]
+                )
                 called = shlex.join(command)
-                metadata = {"engine_version": version, "gpu_search": True, "runtime": "CUDA",
-                            "search_policy": tasks[0]["execution_context"]["unidock_search_policy"],
-                            "memory": memory, "capability_receipt": receipt, "batch_size": len(remaining),
-                            "split_depth": depth, "seed": engine._seed,
-                            "batch_identity": hashlib.sha256(json.dumps([t["job_id"] for t in remaining]).encode()).hexdigest(),
-                            "batch_members": [t["job_id"] for t in remaining],
-                            "requested_batch_size": tasks[0].get("execution_context", {}).get("gpu_batch_size", len(tasks))}
+                metadata = {
+                    "engine_version": version,
+                    "gpu_search": True,
+                    "runtime": "CUDA",
+                    "search_policy": tasks[0]["execution_context"]["unidock_search_policy"],
+                    "memory": memory,
+                    "capability_receipt": receipt,
+                    "batch_size": len(remaining),
+                    "split_depth": depth,
+                    "seed": engine._seed,
+                    "batch_identity": hashlib.sha256(
+                        json.dumps([t["job_id"] for t in remaining]).encode()
+                    ).hexdigest(),
+                    "batch_members": [t["job_id"] for t in remaining],
+                    "requested_batch_size": tasks[0]
+                    .get("execution_context", {})
+                    .get("gpu_batch_size", len(tasks)),
+                }
                 try:
                     env = {**os.environ, "OMP_NUM_THREADS": str(engine._cpu or 1)}
                     returncode = run_captured(command, log=log, timeout=engine._timeout, env=env)
@@ -263,10 +356,20 @@ def run_task_batch(tasks, *, own_gpu=True):
                         atomic_copy(pose, Path(task["out_path"]))
                         if task.get("log_path") and log.is_file():
                             atomic_copy(log, Path(task["log_path"]))
-                        results[task["job_id"]] = result(task, True, metadata={**metadata, "batch_slot": slot}, called=called)
+                        results[task["job_id"]] = result(
+                            task, True, metadata={**metadata, "batch_slot": slot}, called=called
+                        )
                     else:
                         unfinished.append(task)
-                oom = returncode != 0 and any(token in tail.lower() for token in ("out of memory", "insufficient memory", "cudaerrormemoryallocation", "cuda error 2:"))
+                oom = returncode != 0 and any(
+                    token in tail.lower()
+                    for token in (
+                        "out of memory",
+                        "insufficient memory",
+                        "cudaerrormemoryallocation",
+                        "cuda error 2:",
+                    )
+                )
                 if oom and len(unfinished) > 1:
                     middle = (len(unfinished) + 1) // 2
                     execute(unfinished[:middle], depth + 1)
@@ -278,7 +381,14 @@ def run_task_batch(tasks, *, own_gpu=True):
                     execute(unfinished, depth + 1)
                 else:
                     for task in unfinished:
-                        results[task["job_id"]] = result(task, False, error or "Uni-Dock produced no complete identity-matched output", {**metadata, "diagnostic_tail": tail}, called)
+                        results[task["job_id"]] = result(
+                            task,
+                            False,
+                            error or "Uni-Dock produced no complete identity-matched output",
+                            {**metadata, "diagnostic_tail": tail},
+                            called,
+                        )
+
             execute(valid)
     except Exception as exc:
         for task in tasks:

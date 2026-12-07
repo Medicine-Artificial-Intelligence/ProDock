@@ -1,4 +1,5 @@
 """Reuse complete audited preparation artifacts, including graph/atom mappings."""
+
 from pathlib import Path
 import json
 import tempfile
@@ -8,12 +9,17 @@ from prodock.reuse import ArtifactCache, atomic_copy, content_key, source_identi
 
 def prepare_cached(smiles, output_dir, *, cache_dir, publication_policy="auto", **options):
     from .audited import prepare_audited_ligand
+
     destination = Path(output_dir)
     if destination.exists() or destination.is_symlink():
         raise FileExistsError(destination)
-    recipe = {"stage": "audited-ligand-v1", "smiles": smiles, "options": options,
-              "versions": versions("rdkit", "meeko", "numpy"),
-              "source": source_identity(Path(__file__).parent)}
+    recipe = {
+        "stage": "audited-ligand-v1",
+        "smiles": smiles,
+        "options": options,
+        "versions": versions("rdkit", "meeko", "numpy"),
+        "source": source_identity(Path(__file__).parent),
+    }
     key = content_key(recipe)
     cache = ArtifactCache(Path(cache_dir) / "preparation")
     with cache.lock(key):
@@ -22,8 +28,11 @@ def prepare_cached(smiles, output_dir, *, cache_dir, publication_policy="auto", 
         if entry is None:
             with tempfile.TemporaryDirectory(prefix="prodock-prepare-") as temporary:
                 result = prepare_audited_ligand(smiles, Path(temporary) / "prepared", **options)
-                cache.put(key, {"recipe": recipe, "result": result},
-                          {name: Path(path) for name, path in result["paths"].items()})
+                cache.put(
+                    key,
+                    {"recipe": recipe, "result": result},
+                    {name: Path(path) for name, path in result["paths"].items()},
+                )
             entry = cache.get(key)
         if entry is None:
             raise RuntimeError("Cannot verify prepared ligand cache entry")
@@ -35,16 +44,28 @@ def prepare_cached(smiles, output_dir, *, cache_dir, publication_policy="auto", 
             staged.mkdir()
             for name, path in files.items():
                 atomic_copy(path, staged / name)
-            result = {**{k:v for k,v in payload["result"].items() if k != "publication"}, "paths": {n: str(destination / n) for n in files},
-                      "reuse": {"hit": hit, "key": key, "recipe": recipe}}
+            result = {
+                **{k: v for k, v in payload["result"].items() if k != "publication"},
+                "paths": {n: str(destination / n) for n in files},
+                "reuse": {"hit": hit, "key": key, "recipe": recipe},
+            }
             (staged / "preparation.json").write_text(json.dumps(result, indent=2) + "\n")
             from prodock.reuse import publish_artifact_directory
+
             result["publication"] = publish_artifact_directory(staged, destination, policy=publication_policy)
         return result
 
 
-def prepare_cached_result(smiles, *, cache_dir, output_dir=None,
-                          parent_mol=None, fragment_info=None, publication_policy="auto", **options):
+def prepare_cached_result(
+    smiles,
+    *,
+    cache_dir,
+    output_dir=None,
+    parent_mol=None,
+    fragment_info=None,
+    publication_policy="auto",
+    **options,
+):
     """Return the internal result and JSON metadata; cache full state recipes.
 
     A cache miss keeps the prepared molecule in memory. Cache hits read the
@@ -52,13 +73,18 @@ def prepare_cached_result(smiles, *, cache_dir, output_dir=None,
     """
     from rdkit import Chem
     from .audited import PreparedLigand, prepare_ligand_result, write_prepared_ligand
+
     destination = Path(output_dir) if output_dir is not None else None
     if destination is not None and (destination.exists() or destination.is_symlink()):
         raise FileExistsError(destination)
-    recipe = {"stage": "audited-ligand-v2", "smiles": smiles, "options": options,
-              "fragment_selection": fragment_info,
-              "versions": versions("rdkit", "meeko", "numpy", "dimorphite-dl"),
-              "source": source_identity(Path(__file__).parent)}
+    recipe = {
+        "stage": "audited-ligand-v2",
+        "smiles": smiles,
+        "options": options,
+        "fragment_selection": fragment_info,
+        "versions": versions("rdkit", "meeko", "numpy", "dimorphite-dl"),
+        "source": source_identity(Path(__file__).parent),
+    }
     key = content_key(recipe)
     cache = ArtifactCache(Path(cache_dir) / "preparation")
     prepared = None
@@ -66,12 +92,14 @@ def prepare_cached_result(smiles, *, cache_dir, output_dir=None,
         entry = cache.get(key)
         hit = entry is not None
         if entry is None:
-            prepared = prepare_ligand_result(smiles, parent_mol=parent_mol,
-                                             fragment_info=fragment_info, **options)
+            prepared = prepare_ligand_result(smiles, parent_mol=parent_mol, fragment_info=fragment_info, **options)
             with tempfile.TemporaryDirectory(prefix="prodock-prepare-") as temporary:
                 manifest = write_prepared_ligand(prepared, Path(temporary) / "complete")
-                cache.put(key, {"recipe": recipe, "result": prepared.metadata},
-                          {name: Path(path) for name, path in manifest["paths"].items()})
+                cache.put(
+                    key,
+                    {"recipe": recipe, "result": prepared.metadata},
+                    {name: Path(path) for name, path in manifest["paths"].items()},
+                )
             entry = cache.get(key)
         if entry is None:
             raise RuntimeError("Cannot verify prepared ligand cache entry")
@@ -91,7 +119,14 @@ def prepare_cached_result(smiles, *, cache_dir, output_dir=None,
             atom_map = None if sdf_only else json.loads(files["atom_map.json"].read_text())
             prepared = PreparedLigand(molecule, reference, pdbqt, atom_map, payload["result"])
         prepared.metadata = {**prepared.metadata, "reuse": {"hit": hit, "key": key, "recipe": recipe}}
-        manifest = (write_prepared_ligand(prepared, destination, publication_policy=publication_policy,
-                                          retained_sdf=files if sdf_only and hit else None)
-                    if destination is not None else {**prepared.metadata, "artifacts_retained": False})
+        manifest = (
+            write_prepared_ligand(
+                prepared,
+                destination,
+                publication_policy=publication_policy,
+                retained_sdf=files if sdf_only and hit else None,
+            )
+            if destination is not None
+            else {**prepared.metadata, "artifacts_retained": False}
+        )
     return prepared, manifest

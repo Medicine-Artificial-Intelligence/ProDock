@@ -226,9 +226,7 @@ class GridBox:
         if self._mol is not None and self._init_algo is not None:
             self._apply_init_algo()
 
-    def load_ligand(
-        self, data: Union[str, Path], fmt: Optional[str] = None
-    ) -> "GridBox":
+    def load_ligand(self, data: Union[str, Path], fmt: Optional[str] = None) -> "GridBox":
         """
         Load a ligand from a path or raw structure text.
 
@@ -288,9 +286,7 @@ class GridBox:
             raise ValueError(f"Unknown algorithm configured: {self._init_algo}")
         fn(self, self._init_algo_kwargs)
 
-    def from_ligand_scale(
-        self, scale: float = 2.0, isotropic: bool = False, round_ndigits: int = 3
-    ) -> "GridBox":
+    def from_ligand_scale(self, scale: float = 2.0, isotropic: bool = False, round_ndigits: int = 3) -> "GridBox":
         """
         Build a box by scaling the ligand axis-aligned bounding box.
 
@@ -577,9 +573,7 @@ class GridBox:
             m = parse_text_to_mol(path, fmt=fmt)
             if m is None:
                 raise ValueError(f"Failed to parse ligand: {path}")
-            tmp = GridBox(m).from_ligand_pad(
-                pad=pad, isotropic=False, min_size=0.0, round_ndigits=round_ndigits
-            )
+            tmp = GridBox(m).from_ligand_pad(pad=pad, isotropic=False, min_size=0.0, round_ndigits=round_ndigits)
             boxes.append((tmp.center, tmp.size))
 
         if not boxes:
@@ -629,9 +623,7 @@ class GridBox:
         cx, cy, cz = self.center
         sx, sy, sz = self.size
         self._center = round_tuple(snap_tuple((cx, cy, cz), step), round_ndigits)
-        self._size = ensure_pos_size(
-            round_tuple(snap_tuple((sx, sy, sz), step), round_ndigits)
-        )
+        self._size = ensure_pos_size(round_tuple(snap_tuple((sx, sy, sz), step), round_ndigits))
         return self
 
     @property
@@ -724,7 +716,7 @@ class GridBox:
         return self.center, self.size
 
     def __repr__(self) -> str:
-        return f"<GridBox center={getattr(self,'_center',None)} size={getattr(self,'_size',None)}>"
+        return f"<GridBox center={getattr(self, '_center', None)} size={getattr(self, '_size', None)}>"
 
     def _check_mol(self) -> None:
         """

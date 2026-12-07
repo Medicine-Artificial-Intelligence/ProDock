@@ -4,6 +4,7 @@ This module never interprets or modifies molecular structures. Checkpoint
 identity includes file contents and configuration; a filename alone is not proof
 that an earlier calculation can be reused.
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -40,10 +41,16 @@ def _gpu_lease_scope(uuid, handles):
 
 def backend_gpu_owner(backend, engine):
     """Use actual backend options for direct as well as scheduled calls."""
-    return gpu_owner(gpu_device({"engine_name": engine, "engine_options": {
-        "device": getattr(backend, "device", None) or 0,
-        "no_gpu": getattr(backend, "no_gpu", False),
-        "cnn_scoring": getattr(backend, "cnn_scoring", None)}}))
+    return gpu_owner(
+        gpu_device({
+            "engine_name": engine,
+            "engine_options": {
+                "device": getattr(backend, "device", None) or 0,
+                "no_gpu": getattr(backend, "no_gpu", False),
+                "cnn_scoring": getattr(backend, "cnn_scoring", None),
+            },
+        })
+    )
 
 
 def file_digest(path: str | Path) -> str:
@@ -86,7 +93,10 @@ def prepare_payload(task: dict[str, Any], workers: int, allocation: int) -> dict
     raw = options.get("extra_args") or []
     if isinstance(raw, str):
         raw = [raw]
-    if any(str(arg).split("=", 1)[0] in {"--cpu", "--out", "--log", "--receptor", "--ligand", "--config"} for arg in raw):
+    if any(
+        str(arg).split("=", 1)[0] in {"--cpu", "--out", "--log", "--receptor", "--ligand", "--config"}
+        for arg in raw
+    ):
         raise ValueError("Raw engine arguments cannot override managed resources or task identity")
     requested = options.get("cpu", payload.get("cpu"))
     # Automatic engine thread detection often uses the entire host, including
@@ -137,9 +147,15 @@ def compatibility_key(payload: dict[str, Any]) -> str:
 def _gpu_uuid(device: str) -> str | None:
     """Canonicalize allocation indices/UUIDs without initializing CUDA."""
     import subprocess
+
     try:
-        result = subprocess.run(["nvidia-smi", "--query-gpu=index,uuid", "--format=csv,noheader"],
-                                capture_output=True, text=True, check=True, timeout=10)
+        result = subprocess.run(
+            ["nvidia-smi", "--query-gpu=index,uuid", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        )
         matches = []
         for line in result.stdout.splitlines():
             index, uuid = [part.strip() for part in line.split(",", 1)]
@@ -161,6 +177,7 @@ def gpu_owner(device: str | None) -> Iterator[None]:
         yield
         return
     import fcntl
+
     # TMPDIR is commonly job-specific under Slurm; /tmp is node-shared.
     root = Path("/tmp") / f"prodock-gpu-{os.getuid()}"
     root.mkdir(mode=0o700, exist_ok=True)
@@ -207,9 +224,11 @@ def _dependencies(value: Any, prefix: str = "", digest=file_digest) -> dict[str,
     # A validated native search policy is an enum, not a filesystem dependency.
     # Its value is already included in task settings/identity. A same-named
     # local file or directory must not change or break that identity.
-    if prefix == "/search_policy" and isinstance(value, str) and value in {
-        "legacy", "custom", "fast", "balanced", "detailed"
-    }:
+    if (
+        prefix == "/search_policy"
+        and isinstance(value, str)
+        and value in {"legacy", "custom", "fast", "balanced", "detailed"}
+    ):
         return result
     if isinstance(value, dict):
         for key, item in value.items():
@@ -224,7 +243,9 @@ def _dependencies(value: Any, prefix: str = "", digest=file_digest) -> dict[str,
                 result[prefix] = digest(path)
             elif path.is_dir():
                 if prefix == "/opencl_binary_path":
-                    result.update({prefix + "/" + name: digest(path / name) for name in ("Kernel1_Opt.bin", "Kernel2_Opt.bin")})
+                    result.update({
+                        prefix + "/" + name: digest(path / name) for name in ("Kernel1_Opt.bin", "Kernel2_Opt.bin")
+                    })
                 else:
                     raise ValueError(f"Checkpoint engine dependency must be a file: {path}")
         except OSError:
@@ -239,6 +260,7 @@ class IdentitySnapshot:
     run. A changed file is rejected within that run. A fresh scheduler call
     hashes all inputs afresh, even when a checkpoint database is reused.
     """
+
     def __init__(self):
         self.files = {}
         self.source = {p.name: self.digest(p) for p in sorted(Path(__file__).parent.glob("*.py"))}
@@ -269,6 +291,7 @@ class IdentitySnapshot:
 
 def task_identity(payload: dict[str, Any], snapshot: IdentitySnapshot | None = None) -> str:
     from .registry import factory
+
     backend = factory(payload["engine_name"])()
     if payload.get("executable"):
         backend.set_executable(payload["executable"])
@@ -282,11 +305,19 @@ def task_identity(payload: dict[str, Any], snapshot: IdentitySnapshot | None = N
     settings = {k: v for k, v in payload.items() if k not in {"retries", "timeout", "reuse_cache_dir"}}
     if snapshot:
         snapshot.verify_source()
-    source = snapshot.source if snapshot else {p.name: digest(p) for p in sorted(Path(__file__).parent.glob("*.py"))}
-    recipe = {"schema": 1, "settings": settings, "inputs": inputs, "executable": executable,
-              "dependencies": _dependencies(payload.get("engine_options", {}), digest=digest),
-              "source": source, "vina_version": vina_version,
-              "cuda_visibility": os.environ.get("CUDA_VISIBLE_DEVICES")}
+    source = (
+        snapshot.source if snapshot else {p.name: digest(p) for p in sorted(Path(__file__).parent.glob("*.py"))}
+    )
+    recipe = {
+        "schema": 1,
+        "settings": settings,
+        "inputs": inputs,
+        "executable": executable,
+        "dependencies": _dependencies(payload.get("engine_options", {}), digest=digest),
+        "source": source,
+        "vina_version": vina_version,
+        "cuda_visibility": os.environ.get("CUDA_VISIBLE_DEVICES"),
+    }
     return hashlib.sha256(json.dumps(recipe, sort_keys=True, default=str).encode()).hexdigest()
 
 
@@ -307,11 +338,15 @@ def atomic_json(path: str | Path, value: Any) -> None:
 
 class Checkpoint:
     """Parent-owned SQLite journal, committed after each completed task."""
+
     def __init__(self, path: str | Path):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.connection = sqlite3.connect(str(path), timeout=30)
         self.connection.execute("PRAGMA synchronous=FULL")
-        self.connection.execute("CREATE TABLE IF NOT EXISTS results (job_id TEXT PRIMARY KEY, identity TEXT NOT NULL, result TEXT NOT NULL, artifacts TEXT NOT NULL)")
+        self.connection.execute(
+            "CREATE TABLE IF NOT EXISTS results (job_id TEXT PRIMARY KEY, identity TEXT NOT NULL, result TEXT NOT"
+            " NULL, artifacts TEXT NOT NULL)"
+        )
 
     def close(self) -> None:
         self.connection.close()
@@ -322,7 +357,9 @@ class Checkpoint:
         Ordinary BatchDock restart behavior still retries failed tasks. Fixed
         experimental denominators can request terminal failures explicitly.
         """
-        row = self.connection.execute("SELECT result, artifacts FROM results WHERE job_id=? AND identity=?", (job_id, identity)).fetchone()
+        row = self.connection.execute(
+            "SELECT result, artifacts FROM results WHERE job_id=? AND identity=?", (job_id, identity)
+        ).fetchone()
         if row is None:
             return None
         result, artifacts = json.loads(row[0]), json.loads(row[1])
@@ -348,5 +385,7 @@ class Checkpoint:
             if not result.get("out_path") or result["out_path"] not in artifacts:
                 raise RuntimeError(f"Successful task {job_id!r} produced no nonempty pose artifact")
         with self.connection:
-            self.connection.execute("INSERT OR REPLACE INTO results VALUES (?, ?, ?, ?)",
-                                    (job_id, identity, json.dumps(result, sort_keys=True), json.dumps(artifacts, sort_keys=True)))
+            self.connection.execute(
+                "INSERT OR REPLACE INTO results VALUES (?, ?, ?, ?)",
+                (job_id, identity, json.dumps(result, sort_keys=True), json.dumps(artifacts, sort_keys=True)),
+            )
