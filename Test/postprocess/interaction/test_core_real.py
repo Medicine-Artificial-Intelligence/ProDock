@@ -18,24 +18,14 @@ class TestExtractPoseTableInteractionsReal(unittest.TestCase):
         cls.pose_root = Path("./Data/testcase/post")
         cls.receptor_map = {
             "1M17": Path("Data/testcase/Multi/1M17/filtered_protein/1M17.pdb"),
-            "4WKQ": Path("Data/testcase/Multi/4WKQ/filtered_protein/4WKQ.pdb"),
+            "4WKQ": Path("Data/testcase/post/4WKQ/receptor/4WKQ.pdb"),
         }
-
-    def setUp(self) -> None:
-        if not self.pose_root.exists():
-            self.skipTest(f"Missing testcase pose folder: {self.pose_root}")
-
-        missing = [rid for rid, path in self.receptor_map.items() if not path.exists()]
-        if missing:
-            self.skipTest(
-                "Missing receptor test files for: " + ", ".join(sorted(missing))
-            )
 
     def test_real_pose_table_interactions_from_posecrawler(self) -> None:
         crawler = PoseCrawler([str(self.pose_root)])
         poses = crawler.crawl_mols(backend="obabel")
 
-        self.assertFalse(poses.empty)
+        self.assertEqual(poses["receptor_id"].value_counts().to_dict(), {"1M17": 60, "4WKQ": 60})
         self.assertIn("mol", poses.columns)
         self.assertIn("receptor_id", poses.columns)
 
@@ -73,3 +63,7 @@ class TestExtractPoseTableInteractionsReal(unittest.TestCase):
         self.assertIn("has_interactions", summary_df.columns)
 
         self.assertEqual(result.errors, [])
+        profiled_ids = merged_df.loc[merged_df["receptor_id"] == "4WKQ", "pose_id"]
+        contacts = interaction_df.set_index("pose_id").loc[profiled_ids, "has_interactions"]
+        self.assertEqual(contacts.count(), 60)
+        self.assertTrue(contacts.all())

@@ -39,6 +39,9 @@ dependencies = [
   "openmm>=8.2",
   "py3Dmol>=2.5.2",
   "pandas",
+  "numpy",
+  "scipy",
+  "scikit-learn>=1.6",
   "tqdm",
   "matplotlib",
   "pymol_open_source==3.2.0a0",
@@ -55,9 +58,6 @@ docs = [
   "sphinxcontrib-bibtex>=2.6"
 ]
 reranking = [
-  "numpy",
-  "scipy",
-  "scikit-learn>=1.6",
   "seaborn",
   "optuna>=4",
   "joblib"

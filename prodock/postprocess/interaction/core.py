@@ -49,7 +49,7 @@ Pose-table automation using crawled molecules from multiple receptors:
 .. code-block:: python
 
     from prodock.postprocess.pose.core import PoseCrawler
-    from prodock.postprocess.interaction import extract_pose_table_interactions
+    from prodock.postprocess.interaction.core import extract_pose_table_interactions
 
     crawler = PoseCrawler(["./Data/testcase/post"])
     df = crawler.crawl_mols(backend="obabel")
@@ -58,7 +58,7 @@ Pose-table automation using crawled molecules from multiple receptors:
         poses=df,
         receptor_pdb_by_id={
             "1M17": "Data/testcase/Multi/1M17/filtered_protein/1M17.pdb",
-            "4WKQ": "Data/testcase/Multi/4WKQ/filtered_protein/4WKQ.pdb",
+            "4WKQ": "Data/testcase/post/4WKQ/receptor/4WKQ.pdb",
         },
         batch_size=10,
         progress=False,
@@ -237,7 +237,7 @@ class InteractionProfiler:
             poses=df,
             receptor_pdb_by_id={
                 "1M17": "Data/testcase/Multi/1M17/filtered_protein/1M17.pdb",
-                "4WKQ": "Data/testcase/Multi/4WKQ/filtered_protein/4WKQ.pdb",
+                "4WKQ": "Data/testcase/post/4WKQ/receptor/4WKQ.pdb",
             },
             batch_size=10,
             include_interaction_events=True,

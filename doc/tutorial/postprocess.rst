@@ -240,10 +240,11 @@ Typical use cases include:
    from prodock.postprocess.pose import PoseCrawler
    from prodock.postprocess.interaction.core import extract_pose_table_interactions
 
-   pose_table = PoseCrawler(["Data/testcase/post"]).crawl_mols()
+   pose_table = PoseCrawler(["Data/testcase/post"]).crawl_mols(backend="obabel")
 
    receptor_map = {
-       "1M17": "Data/testcase/post/1M17/receptor/1M17.pdb",
+       "1M17": "Data/testcase/Multi/1M17/filtered_protein/1M17.pdb",
+       "4WKQ": "Data/testcase/post/4WKQ/receptor/4WKQ.pdb",
    }
 
    pose_result = extract_pose_table_interactions(
@@ -255,6 +256,11 @@ Typical use cases include:
 
    print(pose_result.merged_df.head())
    print(pose_result.summary_df.head())
+
+The 4WKQ profiling receptor was prepared from the deposited coordinates with
+PDBFixer and OpenMM. It retains the observed chain breaks and author residue
+numbers. The example omits the modified cysteine at position 797, so the
+contact tables cover the other 296 residues in the model.
 
 Single-run interaction analysis is also available:
 
@@ -355,18 +361,19 @@ Minimal end-to-end example
    from prodock.postprocess.pose import PoseCrawler
    from prodock.postprocess.interaction.core import extract_pose_table_interactions
 
-   # 1. Parse docking scores
+   # 1. Parse the logs for both receptors
    score_df = extract_scores(
-       roots=["logs"],
+       roots=["Data/testcase/post/1M17/results/logs", "Data/testcase/post/4WKQ/results/logs"],
        layout="engine_tree",
    )
 
    # 2. Discover pose files and load molecules
-   pose_df = PoseCrawler(["results"]).crawl_mols()
+   pose_df = PoseCrawler(["Data/testcase/post"]).crawl_mols(backend="obabel")
 
    # 3. Map receptor ids to receptor PDB files
    receptor_map = {
-       "1M17": "Data/testcase/post/1M17/receptor/1M17.pdb",
+       "1M17": "Data/testcase/Multi/1M17/filtered_protein/1M17.pdb",
+       "4WKQ": "Data/testcase/post/4WKQ/receptor/4WKQ.pdb",
    }
 
    # 4. Compute interaction tables

@@ -215,4 +215,4 @@ dominate small runs; GPU availability alone is not a throughput guarantee.
 
 ## Compound ranking
 
-For supervised ranking of compounds from saved scores or residue contacts, see [Compound gradient boosting](compound-gb.md).
+For supervised ranking of compounds from saved scores or residue contacts, see [Compound ranking](compound-gb.md).

@@ -137,8 +137,7 @@ Installation
 Installation profiles
 ---------------------
 
-The source checkout provides separate dependency profiles so a minimal docking
-installation does not need the analysis stack:
+The core package includes compound ranking. The GNINA/DiffDock optimization scripts use additional packages.
 
 .. list-table::
    :header-rows: 1
@@ -149,10 +148,10 @@ installation does not need the analysis stack:
      - Includes
    * - Core package
      - ``python -m pip install -e .``
-     - Docking, preparation, post-processing, and database APIs
-   * - Reranking
+     - Docking, preparation, post-processing, compound ranking, and database APIs
+   * - GNINA/DiffDock optimization
      - ``python -m pip install -e ".[reranking]"``
-     - NumPy, SciPy, scikit-learn, seaborn, Optuna, and joblib
+     - Adds seaborn, Optuna, and joblib to the core requirements
    * - Repository development
      - ``python -m pip install -r requirements-dev.txt``
      - Reranking dependencies, pytest, flake8, and Black

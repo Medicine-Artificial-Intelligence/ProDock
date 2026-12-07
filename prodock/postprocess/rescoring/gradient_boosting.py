@@ -1,4 +1,4 @@
-"""Supervised compound ranking from saved docking results. Install the reranking extra."""
+"""Supervised compound ranking from saved docking results."""
 
 from collections import Counter
 from collections.abc import Mapping
@@ -11,10 +11,13 @@ import math
 
 import numpy as np
 from scipy.special import expit
+from sklearn.base import ClassifierMixin, clone
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.feature_extraction import DictVectorizer
 from sklearn.metrics import average_precision_score
+from sklearn.model_selection import ParameterGrid
 from sklearn.utils.class_weight import compute_sample_weight
+from sklearn.utils.validation import has_fit_parameter
 
 
 def _strings(values):
@@ -33,22 +36,35 @@ def _contacts(row):
     return _strings(contacts)
 
 
-def _fit(features, labels, params):
+def _fit(features, labels, classifier, params):
     if set(labels) != {0, 1}:
         raise ValueError("Eligible training records must contain both binary classes")
+    if classifier is None:
+        classifier = HistGradientBoostingClassifier(
+            max_iter=200, learning_rate=0.05, random_state=42, early_stopping=False,
+            max_leaf_nodes=7, min_samples_leaf=10, l2_regularization=1.0,
+        )
+    else:
+        classifier = clone(classifier)
+    classifier.set_params(**params)
+    if not callable(getattr(classifier, "predict_proba", None)):
+        raise ValueError("Supply a classifier with predict_proba for binary activity ranking")
     vectorizer = DictVectorizer(sparse=False)
     x = vectorizer.fit_transform(features)
-    classifier = None
-    if x.shape[1]:
-        classifier = HistGradientBoostingClassifier(
-            max_iter=200, learning_rate=0.05, random_state=42, early_stopping=False, **params
-        )
+    prior = float(np.mean(labels))
+    if not x.shape[1]:
+        return vectorizer, None, prior
+    if has_fit_parameter(classifier, "sample_weight"):
         classifier.fit(x, labels, sample_weight=compute_sample_weight("balanced", labels))
-    return vectorizer, classifier, float(np.mean(labels))
+    else:
+        classifier.fit(x, labels)
+    return vectorizer, classifier, prior
 
 
 class _StudyTrees:
     """Evaluate the numerical splits and shrinkage-scaled leaves in the packaged study models."""
+
+    classes_ = (0, 1)
 
     def __init__(self, record):
         self.intercept = record["intercept"]
@@ -94,22 +110,24 @@ def _compound_features(row, mode, vocabulary):
 
 
 @dataclass
-class CompoundGBRanker:
+class CompoundRanker:
     """Rank compounds for one receptor and endpoint using either scores or contacts."""
 
     vectorizer: DictVectorizer
-    classifier: HistGradientBoostingClassifier | _StudyTrees | None
+    classifier: ClassifierMixin | _StudyTrees | None
     prior: float
 
     mode: str
     vocabulary: frozenset
+    _score_key = "model_score"
 
     def _predict(self, features):
         if not features:
             return []
         if self.classifier is None:
             return [self.prior] * len(features)
-        return self.classifier.predict_proba(self.vectorizer.transform(features))[:, 1].tolist()
+        positive = list(self.classifier.classes_).index(1)
+        return self.classifier.predict_proba(self.vectorizer.transform(features))[:, positive].tolist()
 
     @classmethod
     def from_esr1_study(cls, mode="contacts"):
@@ -125,7 +143,8 @@ class CompoundGBRanker:
         return cls(*model, mode, vocabulary)
 
     @classmethod
-    def fit(cls, rows, *, mode, min_support=5, max_leaf_nodes=7, min_samples_leaf=10, l2_regularization=1.0):
+    def fit(cls, rows, *, mode, min_support=5, classifier=None, **classifier_params):
+        """Fit histogram gradient boosting or a fresh clone of a supplied probabilistic classifier."""
         if mode not in {"contacts", "score"} or not isinstance(min_support, int) or min_support < 1:
             raise ValueError("Use mode='contacts' or 'score' and positive integer min_support")
         rows = list(rows)
@@ -136,13 +155,9 @@ class CompoundGBRanker:
         if mode == "contacts":
             counts = Counter(c for row in good for c in _contacts(row))
             vocabulary = frozenset(c for c, n in counts.items() if n >= min_support)
-        params = dict(
-            max_leaf_nodes=max_leaf_nodes,
-            min_samples_leaf=min_samples_leaf,
-            l2_regularization=l2_regularization,
-        )
         model = _fit(
-            [_compound_features(r, mode, vocabulary) for r in good], [r["label"] for r in good], params
+            [_compound_features(r, mode, vocabulary) for r in good], [r["label"] for r in good],
+            classifier, classifier_params,
         )
         return cls(*model, mode, vocabulary)
 
@@ -157,12 +172,13 @@ class CompoundGBRanker:
         values = dict(zip((r["id"] for r in eligible), scores))
         order = sorted(ids, key=lambda i: (-values.get(i, -math.inf), i))
         return [
-            dict(id=i, rank=n, eligible=i in values, gb_score=values.get(i)) for n, i in enumerate(order, 1)
+            {"id": i, "rank": n, "eligible": i in values, self._score_key: values.get(i)}
+            for n, i in enumerate(order, 1)
         ]
 
     @classmethod
-    def select_parameters(cls, rows, splits, *, mode, small=False):
-        """Select by mean AP on caller-supplied training folds. Indices refer to rows."""
+    def select_parameters(cls, rows, splits, *, mode, small=False, classifier=None, param_grid=None):
+        """Select by mean AP on training folds. Pass an estimator and its parameter grid to compare alternatives."""
         rows = list(rows)
         splits = [(list(tr), list(te)) for tr, te in splits]
         if not splits or len({r["id"] for r in rows}) != len(rows):
@@ -180,19 +196,22 @@ class CompoundGBRanker:
                 raise ValueError("Invalid fitting/assessment indices")
             if {rows[i]["label"] for i in te} != {0, 1}:
                 raise ValueError("Each assessment fold must contain both classes")
-        candidates = []
-        for nodes, leaf, penalty in product((3, 7), (2, 5) if small else (10, 30), (1.0, 10.0)):
-            params = dict(
-                min_support=2 if small else 5,
-                max_leaf_nodes=nodes,
-                min_samples_leaf=leaf,
-                l2_regularization=penalty,
+        if param_grid is None and classifier is None:
+            # Preserve the study's first-candidate tie breaking.
+            grid = (
+                dict(max_leaf_nodes=nodes, min_samples_leaf=leaf, l2_regularization=penalty)
+                for nodes, leaf, penalty in product((3, 7), (2, 5) if small else (10, 30), (1.0, 10.0))
             )
+        else:
+            grid = ParameterGrid({} if param_grid is None else param_grid)
+        candidates = []
+        for settings in grid:
+            params = {"min_support": 2 if small else 5, **settings}
             scores = []
             for tr, te in splits:
-                model = cls.fit((rows[i] for i in tr), mode=mode, **params)
+                model = cls.fit((rows[i] for i in tr), mode=mode, classifier=classifier, **params)
                 by_id = {r["id"]: r for r in model.rank(rows[i] for i in te)}
-                predictions = [by_id[rows[i]["id"]]["gb_score"] for i in te]
+                predictions = [by_id[rows[i]["id"]][cls._score_key] for i in te]
                 scores.append(
                     average_precision_score(
                         [rows[i]["label"] for i in te], [-1e12 if v is None else v for v in predictions]
@@ -201,3 +220,9 @@ class CompoundGBRanker:
             candidates.append((float(np.mean(scores)), params))
         best = max(score for score, _ in candidates)
         return next(params for score, params in candidates if best - score <= 1e-12)
+
+
+class CompoundGBRanker(CompoundRanker):
+    """Compatibility interface for callers using the original module path and gb_score field."""
+
+    _score_key = "gb_score"
