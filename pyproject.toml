@@ -57,7 +57,7 @@ docs = [
 reranking = [
   "numpy",
   "scipy",
-  "scikit-learn",
+  "scikit-learn>=1.6",
   "seaborn",
   "optuna>=4",
   "joblib"
@@ -103,6 +103,7 @@ include = [
   "hatch_build.py",
   "Test",
   "Data/testcase",
+  "Data/validation",
   "doc/guides",
   "Project/Optimization_script/optuna_combine_all_structure.py",
   "Project/Optimization_script/run_all_proteins_optimization.py",

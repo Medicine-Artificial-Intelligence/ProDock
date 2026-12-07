@@ -212,3 +212,7 @@ CUDA with `CUDA_VISIBLE_DEVICES=-1` in a GPU job. GPU use follows GNINA's
 
 The current wrapper starts one GNINA process per pose. GPU model startup can
 dominate small runs; GPU availability alone is not a throughput guarantee.
+
+## Compound ranking
+
+For supervised ranking of compounds from saved scores or residue contacts, see [Compound gradient boosting](compound-gb.md).
