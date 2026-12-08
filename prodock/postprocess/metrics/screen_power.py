@@ -27,6 +27,7 @@ import math
 from typing import Optional, Sequence, Tuple
 
 import numpy as np
+from scipy.integrate import trapezoid
 
 
 class ScreenEvaluator:
@@ -128,7 +129,7 @@ class ScreenEvaluator:
         fpr, tpr, _ = self.roc_curve(scores, labels)
         if fpr.size == 0:
             return float("nan")
-        return float(np.trapezoid(tpr, fpr))
+        return float(trapezoid(tpr, fpr))
 
     def pr_auc(self, scores: Sequence[float], labels: Sequence[int]) -> float:
         """
@@ -143,7 +144,7 @@ class ScreenEvaluator:
             return float("nan")
         r = np.concatenate([[0.0], recall])
         p = np.concatenate([[1.0], precision])
-        return float(np.trapezoid(p, r))
+        return float(trapezoid(p, r))
 
     def average_precision(
         self, scores: Sequence[float], labels: Sequence[int]

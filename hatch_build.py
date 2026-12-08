@@ -41,8 +41,13 @@ class CustomBuildHook(BuildHookInterface):
     def initialize(self, version, build_data):
         if self.target_name != "wheel":
             return
-        if platform.system() != "Linux" or platform.machine() != "x86_64":
-            raise RuntimeError("The native extension wheel targets Linux x86-64; build on that platform only")
+        system, machine = platform.system(), platform.machine()
+        if system == "Darwin" and machine in {"arm64", "x86_64"}:
+            # Both Macs use the Python database implementation and external engines.
+            build_data["tag"] = "py3-none-macosx_11_0_universal2"
+            return
+        if (system, machine) != ("Linux", "x86_64"):
+            raise RuntimeError("Supported build platforms are Linux x86-64 and macOS Intel or Apple Silicon")
         if platform.python_implementation() != "CPython" or sysconfig.get_config_var("Py_GIL_DISABLED"):
             raise RuntimeError("The native wheel requires GIL-enabled CPython 3.11 or newer")
         source = Path(self.root) / "prodock/database/_plain_native.cpp"
@@ -68,10 +73,11 @@ class CustomBuildHook(BuildHookInterface):
         binary = Path(self._staging.name) / "gnina"
         prepare_gnina(binary)
         build_data.setdefault("force_include", {})[str(binary)] = GNINA_PATH
+        build_data.setdefault("shared_scripts", {})["prodock/dock/binary/gnina-cli"] = "gnina"
         build_data.setdefault("artifacts", []).append("prodock/database/_plain_native.abi3.so")
         build_data["tag"] = "cp311-abi3-linux_x86_64"
         build_data["pure_python"] = False
 
     def finalize(self, version, build_data, artifact_path):
-        if self.target_name == "wheel":
+        if hasattr(self, "_staging"):
             self._staging.cleanup()

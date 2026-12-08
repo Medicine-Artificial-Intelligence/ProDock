@@ -8,6 +8,8 @@ This release preserves the existing scientific defaults, public calls, database 
 
 Use the Linux x86-64 wheel with GIL-enabled CPython 3.11 or later. The release qualification uses CPython 3.11; a wheel tag alone does not establish compatibility with every later interpreter or dependency combination. Follow [the installation guide](doc/guides/installation.md) for the validated environment and explicit engine setup.
 
+Intel and Apple Silicon Macs can install ProDock from source using the [macOS installation instructions](doc/guides/installation.md#install-from-a-checkout-on-macos).
+
 Installing ProDock on Linux x86-64 also installs the `gnina` command, the GNINA 1.3.3 executable and its CPU-scoring runtime libraries. Run `gnina --version` to check the installation. The default Smina and QuickVina engines still require separate installations.
 
 ```python

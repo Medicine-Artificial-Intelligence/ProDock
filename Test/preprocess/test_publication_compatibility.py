@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import errno
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -44,10 +45,9 @@ def test_auto_fallback_is_explicit_and_strict_remains_strict(tmp_path, monkeypat
     target = tmp_path / "published"
     result = reuse.publish_artifact_directory(source, target)
     assert result["mode"] == "committed_directory"
-    assert (
-        result["fallback"]["operation"] == "renameat2_RENAME_NOREPLACE"
-        and result["fallback"]["errno"] == errno.EINVAL
-    )
+    operation = "renamex_np_RENAME_EXCL" if sys.platform == "darwin" else "renameat2_RENAME_NOREPLACE"
+    assert result["fallback"]["operation"] == operation
+    assert result["fallback"]["errno"] == errno.EINVAL
     other = staged(tmp_path, "other")
     with pytest.raises(OSError) as caught:
         reuse.publish_artifact_directory(other, tmp_path / "strict", policy="strict")

@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 
 
@@ -135,16 +136,31 @@ def atomic_copy(source, destination):
             os.unlink(temporary)
 
 
+_RENAME_OPERATION = "renamex_np_RENAME_EXCL" if sys.platform == "darwin" else "renameat2_RENAME_NOREPLACE"
+# errno numbers in a saved manifest belong to the system that produced it.
+# EINVAL, ENOSYS, ENOTSUP, EOPNOTSUPP (the last two alias on Linux x86-64).
+_UNSUPPORTED_RENAME_ERRNOS = {
+    "renameat2_RENAME_NOREPLACE": {22, 38, 95},
+    "renamex_np_RENAME_EXCL": {22, 78, 45, 102},
+}
+
+
 def publish_directory(staged, destination):
-    """Atomically publish a complete directory on Linux, without replacing a path."""
-    staged, destination = Path(staged), Path(destination)
+    """Atomically rename a complete directory while preserving any existing destination."""
     libc = ctypes.CDLL(None, use_errno=True)
-    rename = getattr(libc, "renameat2", None)
-    if rename is None:
-        raise NotImplementedError("Exclusive atomic directory publication requires Linux renameat2")
-    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    source, target = os.fsencode(staged), os.fsencode(destination)
+    if sys.platform == "darwin":
+        rename = libc.renamex_np
+        rename.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        args = (source, target, 0x4)  # RENAME_EXCL
+    else:
+        rename = getattr(libc, "renameat2", None)
+        if rename is None:
+            raise NotImplementedError("Exclusive atomic directory publication requires renameat2")
+        rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        args = (-100, source, -100, target, 1)  # AT_FDCWD, RENAME_NOREPLACE
     rename.restype = ctypes.c_int
-    if rename(-100, os.fsencode(staged), -100, os.fsencode(destination), 1):
+    if rename(*args):
         error = ctypes.get_errno()
         if error in (errno.EEXIST, errno.ENOTEMPTY):
             raise FileExistsError(destination)
@@ -331,13 +347,13 @@ def verify_publication(directory, *, expected_manifest_sha256=None):
         raise ValueError("Atomic publication cannot claim a fallback")
     if fallback is not None and (
         not isinstance(fallback, dict)
-        or fallback.get("operation") != "renameat2_RENAME_NOREPLACE"
+        or fallback.get("operation") not in ("renameat2_RENAME_NOREPLACE", "renamex_np_RENAME_EXCL")
         or not (
             (fallback.get("exception_type") == "NotImplementedError" and fallback.get("errno") is None)
             or (
                 fallback.get("exception_type") == "OSError"
                 and type(fallback.get("errno")) is int
-                and fallback["errno"] in {errno.ENOSYS, errno.EOPNOTSUPP, errno.ENOTSUP, errno.EINVAL}
+                and fallback["errno"] in _UNSUPPORTED_RENAME_ERRNOS[fallback["operation"]]
             )
         )
     ):
@@ -488,7 +504,7 @@ def publish_artifact_directory(staged, destination, *, policy="auto"):
         if current != inventory:
             raise ValueError("Staging changed after unsupported atomic publication") from error
         fallback = {
-            "operation": "renameat2_RENAME_NOREPLACE",
+            "operation": _RENAME_OPERATION,
             "exception_type": type(error).__name__,
             "errno": getattr(error, "errno", None),
         }

@@ -14,6 +14,8 @@ import types
 import unittest
 from unittest.mock import Mock, patch
 
+from packaging.requirements import Requirement
+
 SOURCE = Path(__file__).resolve().parents[2]
 ENGINES = {"smina", "qvina", "qvina-w"}
 
@@ -59,6 +61,7 @@ class ExternalEnginePackaging(unittest.TestCase):
             self.assertEqual(data["tag"], "cp311-abi3-linux_x86_64")
             self.assertIs(data["pure_python"], False)
             self.assertIn("prodock/database/_plain_native.abi3.so", data["artifacts"])
+            self.assertEqual(data["shared_scripts"], {"prodock/dock/binary/gnina-cli": "gnina"})
             staged = prepare.call_args.args[0]
             self.assertEqual(data["force_include"][str(staged)], "prodock/dock/binary/gnina")
             self.assertEqual(staged.read_bytes(), b"fixture")
@@ -85,9 +88,37 @@ class ExternalEnginePackaging(unittest.TestCase):
                 self.assertIn("$ORIGIN/../../../nvidia/cudnn/lib", relocate.call_args.args[0][-2])
                 self.assertEqual(str(dest), relocate.call_args.args[0][-1])
 
-    def test_native_wheel_keeps_its_actual_platform_restriction(self):
+    def test_macos_wheel_uses_python_without_linux_assets_or_launcher(self):
         with tempfile.TemporaryDirectory() as temporary, patch.object(platform, "system", return_value="Darwin"):
-            with self.assertRaisesRegex(RuntimeError, "Linux x86-64"):
+            for machine in ("arm64", "x86_64"):
+                with self.subTest(machine=machine), patch.object(platform, "machine", return_value=machine):
+                    hook = self.hook(Path(temporary))
+                    data = {}
+                    with patch.dict(hook.initialize.__globals__, prepare_gnina=Mock()) as module, patch.object(
+                        subprocess, "run"
+                    ) as run:
+                        hook.initialize("standard", data)
+                        module["prepare_gnina"].assert_not_called()
+                        run.assert_not_called()
+                    self.assertEqual(data, {"tag": "py3-none-macosx_11_0_universal2"})
+                    hook.finalize("standard", data, "fixture.whl")
+
+    def test_nvidia_dependencies_apply_only_to_linux_x86_64(self):
+        project = tomllib.loads((SOURCE / "pyproject.toml").read_text())
+        runtimes = [Requirement(dep) for dep in project["project"]["dependencies"] if dep.startswith("nvidia-")]
+        self.assertTrue(runtimes)
+        for req in runtimes:
+            for system, arch in (("linux", "x86_64"), ("linux", "aarch64"), ("darwin", "arm64"), ("darwin", "x86_64")):
+                with self.subTest(package=req.name, system=system, arch=arch):
+                    self.assertIsNotNone(req.marker)
+                    self.assertEqual(
+                        req.marker.evaluate({"sys_platform": system, "platform_machine": arch}),
+                        (system, arch) == ("linux", "x86_64"),
+                    )
+
+    def test_unsupported_platform_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(platform, "system", return_value="Windows"):
+            with self.assertRaisesRegex(RuntimeError, "Supported build platforms"):
                 self.hook(Path(temporary)).initialize("standard", {})
 
     def test_sdist_does_not_run_native_build(self):

@@ -2,6 +2,7 @@
   "bundled_executables": [
     "gnina"
   ],
+  "bundled_platform": "linux_x86_64",
   "core_license": "MIT",
   "excluded_inherited_executables": [
     "smina",
@@ -21,7 +22,7 @@
     "sha256": "88c267b1ec21ff462b89b93cd82495eb9356f215f941045b993138d55665deb5"
   },
   "historical_scope": "Retained audit evidence and recovered notices for inherited development binaries; those binary bytes are excluded from wheel and source distribution",
-  "resolution": "GNINA uses the installed 1.3.3 engine by default. Explicit executable paths take precedence. Other external engines retain their existing search order.",
+  "resolution": "Linux x86-64 includes GNINA 1.3.3. macOS resolves a separately supplied GNINA executable. Explicit executable paths take precedence. Other external engines retain their existing search order.",
   "schema": "prodock.external-engine-distribution.v1",
   "version": "0.6.0",
   "gnina": {

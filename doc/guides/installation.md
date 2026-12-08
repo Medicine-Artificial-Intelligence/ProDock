@@ -1,8 +1,8 @@
 # Install ProDock 0.6.0
 
-The binary release targets Linux x86-64 and GIL-enabled CPython 3.11 or later. The qualified environment uses CPython 3.11. Do not install this Linux wheel as a native macOS or Windows package. Run the scientific workload on a compatible Linux host; the Mac can retain source, logs and reports.
+ProDock runs on Linux x86-64 and on Intel and Apple Silicon Macs. The Linux build includes the compiled database helper and GNINA 1.3.3. The macOS build uses the Python database implementation. The commands below use Python 3.11.
 
-## Install from a GitHub checkout
+## Install from a checkout on Linux
 
 On Linux x86-64 with CPython 3.11, its development headers and a C++11 compiler, run these commands from the repository root.
 
@@ -15,7 +15,22 @@ gnina --version
 
 The source build downloads the 2.06 GB GNINA 1.3.3 upstream binary and verifies its SHA-256. Pip installs its NVIDIA runtime libraries in the same environment. Allow several GB for downloads and temporary build files. CPU scoring works without a GPU. For an offline wheel build, set `PRODOCK_GNINA_BINARY` to a local copy of the official release executable and supply the Python dependencies through a local package index or wheelhouse. [GNINA source and notices](../../prodock/dock/binary/GNINA-NOTICE.md)
 
-## Install a prebuilt release wheel
+## Install from a checkout on macOS
+
+From the repository root, install the scientific dependencies from conda-forge, then install ProDock into that environment.
+
+```sh
+conda create -n prodock-060 -c conda-forge python=3.11 pip 'rdkit>=2025.3.5' 'prolif>=2.0.3' \
+  openbabel 'meeko>=0.7.1' gemmi 'pdbfixer>=1.12' openmm=8.3.1 'py3dmol>=2.5.2' \
+  pandas numpy scipy 'scikit-learn>=1.6' tqdm matplotlib pymol-open-source vina 'ipywidgets>=8.1.7'
+conda activate prodock-060
+python -m pip install --no-deps .
+prodock --help
+```
+
+Select `engines=['vina']` to use the Vina backend installed above. To use GNINA on a Mac, supply a macOS-compatible executable through `PATH` or an explicit path. The bundled GNINA study executable and its CUDA libraries are for Linux x86-64.
+
+## Install a prebuilt Linux release wheel
 
 Download the wheel and its checksum manifest to the same directory.
 
