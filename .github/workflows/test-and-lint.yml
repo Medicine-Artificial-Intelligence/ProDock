@@ -33,7 +33,7 @@ jobs:
           - name: macOS Intel
             runner: macos-15-intel
           - name: macOS Apple Silicon
-            runner: macos-14
+            runner: macos-15
 
     defaults:
       run:
@@ -84,6 +84,21 @@ jobs:
           fi
 
           conda install -y -c conda-forge "${PKGS[@]}"
+
+      - name: Install Linux docking engines for integration tests
+        if: runner.os == 'Linux'
+        run: |
+          engines="$RUNNER_TEMP/docking-engines"
+          tools="$RUNNER_TEMP/docking-bin"
+          conda create -y -p "$engines" --override-channels -c conda-forge smina=2020.12.10 qvina=2.1.0
+          mkdir -p "$tools"
+          ln -s "$engines/bin/smina" "$tools/smina"
+          ln -s "$engines/bin/qvina2" "$tools/qvina"
+          ln -s "$engines/bin/qvinaw" "$tools/qvina-w"
+          for engine in smina qvina qvina-w; do
+            "$tools/$engine" --version
+          done
+          echo "$tools" >> "$GITHUB_PATH"
 
       - name: Build filtered pip requirements
         run: |
