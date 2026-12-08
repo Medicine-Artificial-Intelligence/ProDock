@@ -23,7 +23,8 @@ jobs:
         python -m pip install --upgrade pip
         pip install build
     - name: Build package
-      run: python -m build
+      # The GNINA wheel is built locally from the small source release.
+      run: python -m build --sdist
     - name: Upload artifact
       uses: actions/upload-artifact@v4
       with:

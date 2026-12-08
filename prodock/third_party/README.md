@@ -9,11 +9,10 @@ gaps. It is a scope inventory, not a complete dependency SBOM or a claim that
 the tools have passed functional or scientific qualification.
 
 Dimorphite-DL is an explicit optional extra used for requested state generation.
-The MolScrub and Gypsum-DL challengers use separate environments. P2Rank and GPU
+The MolScrub and Gypsum-DL challengers use separate environments. GNINA 1.3.3 is installed with ProDock. P2Rank and the other GPU
 engines use explicitly supplied external executables. Learned docking and
 rescoring adapters use explicit Python interpreters and frozen source/model
-manifests. These integrations do not add their executables or model weights to
-the ProDock wheel. Environment separation does not change their license terms.
+manifests. The learned docking and rescoring adapters use externally supplied model weights. Environment separation does not change their license terms.
 
 Source code, checkpoints, auxiliary programs and training/evaluation datasets
 must be distinguished. For example, the pinned DiffDock README explicitly

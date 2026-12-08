@@ -1,127 +1,68 @@
-# Reproducibility
+# Replicate the ProDock 0.6.0 results
 
-This file lists the inputs and commands needed to reproduce the included
-workflows and distinguishes them from generated campaign artifacts.
+The checkout includes the prepared inputs, saved poses, activity labels and result tables used below in `Data/reproduction/data`. The [study code index](Data/reproduction/STUDY_CODE.md) lists the original scripts for each experiment.
 
-## Reproduction inputs and scripts
+## Set up the environment
 
-### Package and tests
-
-- `prodock/`
-- `Test/`
-- `pyproject.toml`, environment files, and the root documentation
-
-The tests cover the default ligand-derived grid box, batch receptor-name
-handling, tied-score metrics, and the committed reranking data contract.
-Install all development and reranking test dependencies with:
+Clone the repository and install ProDock on Linux x86-64 with CPython 3.11, its development headers and a C++11 compiler.
 
 ```bash
-pip install -r requirements-dev.txt
+git clone https://github.com/Medicine-Artificial-Intelligence/ProDock.git
+cd ProDock
+export STUDY="$PWD/Data/reproduction" RUNS="$PWD/reproduction-runs"
+mkdir -p "$RUNS"
+
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install '.[test]' 'scikit-learn==1.6.1' gemmi networkx psutil
+python -m pip check
+gnina --version
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENMM_CPU_THREADS=1
 ```
 
-### EGFR workflow example
+## Calculate pose recovery
 
-- `Data/case/config.json`
-- `Data/case/receptor.json`
-- `Data/case/ligand.json`
-- `Data/benchmark/*.py`
-- `Data/benchmark/*.sh`
-- `Data/benchmark/README.md`
-
-Run the full campaign and analysis with:
+Run the analysis on the saved poses from the 39 held-out complexes and the separate 24-complex panel.
 
 ```bash
-pip install -e .
-Data/benchmark/run_all.sh --no-paper
+python "$STUDY/poses.py" heldout
+python "$STUDY/poses.py" fresh
 ```
 
-The four configured docking executables (`smina`, `vina`, `qvina`, and
-`qvina-w`) must be on `PATH`. Initial structure retrieval also requires network
-access. The full screening campaign is intentionally not part of the unit-test
-suite.
+## Query the EGFR screen
 
-### GNINA + DiffDock reranking
-
-The immutable reranking inputs are already tracked:
-
-- `Project/benchmark/Target_ID.csv`
-- `Project/benchmark/result_gnina/*_final.csv`
-- `Project/benchmark/result_diffdock/*_final.csv`
-- `Project/benchmark/{fetched,filtered,processed}_protein/`
-- `Project/benchmark/{cocrystal,reference_ligand}/`
-
-The executable workflow is:
-
-- `Project/Optimization_script/optuna_combine_all_structure.py`
-- `Project/Optimization_script/run_all_proteins_optimization.py`
-- `Project/Analysis_script/extract_optimized_thresholds.py`
-- `Project/Analysis_script/visualize_results.py`
-
-Smoke-test one committed target without running Optuna:
+Run the five queries on the bundled records from the 1,000-compound screen.
 
 ```bash
-python Project/Optimization_script/optuna_combine_all_structure.py \
-  --protein ABL1 \
-  --base-dir Project/benchmark \
-  --dude-labels \
-  --combine-only
+python "$STUDY/application.py" --answers "$RUNS/egfr-answers.json"
 ```
 
-Run optimization:
+## Evaluate ESR1 compound ranking
+
+Calculate average precision on the 819-compound validation set using the saved ProDock records and study models.
 
 ```bash
-pip install -e ".[reranking]"
-python Project/Optimization_script/optuna_combine_all_structure.py \
-  --protein ABL1 \
-  --base-dir Project/benchmark \
-  --dude-labels \
-  --metric roc-auc \
-  --n-trials 200
+python "$STUDY/ranking.py" esr1_prodock
 ```
 
-The DUD-E label rule is opt-in and explicit: `ZINC*` identifiers are decoys and
-all remaining identifiers are actives. The `MT1` files contain `NONE` as the
-only non-ZINC identifier, so exclude `MT1` from aggregate optimization until
-the source active record is recovered.
+## Rescore saved poses with GNINA 1.3.3
 
-## Run record
+The installation supplies GNINA 1.3.3. Use it to generate new scores for all 1,120 saved Smina poses from the 24-complex panel.
+```bash
+python "$STUDY/cnnscore.py" --all --out "$RUNS/cnn-1.3.3-all"
+```
 
-For a production campaign, preserve:
+## Other experiments and data
 
-- the Git commit and effective JSON configuration;
-- Python, ProDock, and docking-engine versions;
-- random seed, exhaustiveness, pose count, and worker counts;
-- the input dataset identity, activity-label contract, and exclusions; and
-- the output directory and validation command.
+For receptor preparation, RMSD method comparisons, fresh docking, database and restart tests, and EGFR and ESR1 workflow comparisons, follow the [experiment protocols](Data/reproduction/PROTOCOLS.md).
 
-The CLI can validate and freeze a merged configuration before docking:
+To repeat the storage, profiling, loading and inspection benchmarks, download the [three study archives from Google Drive](https://drive.google.com/drive/folders/1CowXyBY0qYJsXleerOF-AKhh4dONZX3T?usp=share_link) and follow the [extraction instructions](Data/reproduction/PROTOCOLS.md#full-size-data-and-performance-experiments).
+
+Extract the supplementary tables and print the recorded timings from the checkout.
 
 ```bash
-prodock \
-  --config Data/case/config.json \
-  --receptor-json Data/case/receptor.json \
-  --ligand-json Data/case/ligand.json \
-  --validate-only \
-  --effective-config-json effective-config.json
+python -m zipfile -e "$STUDY/data/si_tables.zip" "$RUNS/si-tables"
+python "$STUDY/performance.py" summary
 ```
 
-## Generated files that must not be tracked
-
-- Python caches and `.pytest_cache/`
-- `Data/benchmark/runs/`
-- `results_all_structure/`, `Combined/`, and `batch_optimization_results.json`
-- Optuna `*.pkl` studies
-- `threshold_csv/` and analysis `figures/`
-- built Sphinx documentation under `docs/`
-- local manuscript and submission bundles under `paper/`
-
-For a fast repository check:
-
-```bash
-pip install -r requirements-dev.txt
-pip install -r doc/requirements.txt
-python -m compileall -q prodock Project Data/benchmark
-python -m pytest -q Test
-git diff --check
-python -m sphinx -W --keep-going -b html doc doc/_build/html
-```
+`$RUNS/si-tables/index.csv` lists the tables and their units.

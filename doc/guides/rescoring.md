@@ -159,9 +159,7 @@ optional consensus. Existing output directories are refused.
 
 ## Dependencies and references
 
-External executables are optional and are not downloaded by the package or
-redistributed with these adapters. Install them according to their upstream
-instructions and terms. Pin binaries and model settings for comparative work.
+The Linux installation includes GNINA 1.3.3. For other scoring backends, install the required programs according to their upstream instructions and terms. Pin binaries and model settings for comparative work.
 Provenance records executable/input hashes, adapter-source hash, package version,
 commands, return codes, raw output and run settings. Input receptor snapshots
 protect scoring against concurrent file changes.

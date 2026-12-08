@@ -2,7 +2,20 @@
 
 The binary release targets Linux x86-64 and GIL-enabled CPython 3.11 or later. The qualified environment uses CPython 3.11. Do not install this Linux wheel as a native macOS or Windows package. Run the scientific workload on a compatible Linux host; the Mac can retain source, logs and reports.
 
-## Install the release wheel
+## Install from a GitHub checkout
+
+On Linux x86-64 with CPython 3.11, its development headers and a C++11 compiler, run these commands from the repository root.
+
+```sh
+python3.11 -m venv .venv
+. .venv/bin/activate
+python -m pip install .
+gnina --version
+```
+
+The source build downloads the 2.06 GB GNINA 1.3.3 upstream binary and verifies its SHA-256. Pip installs its NVIDIA runtime libraries in the same environment. Allow several GB for downloads and temporary build files. CPU scoring works without a GPU. For an offline wheel build, set `PRODOCK_GNINA_BINARY` to a local copy of the official release executable and supply the Python dependencies through a local package index or wheelhouse. [GNINA source and notices](../../prodock/dock/binary/GNINA-NOTICE.md)
+
+## Install a prebuilt release wheel
 
 Download the wheel and its checksum manifest to the same directory.
 
@@ -14,6 +27,7 @@ python3.11 -m venv .venv
   ./prodock-0.6.0-cp311-abi3-linux_x86_64.whl
 .venv/bin/python -m pip check
 .venv/bin/python -c "import importlib.metadata as m; print(m.version('prodock'))"
+.venv/bin/gnina --version
 .venv/bin/prodock --help
 .venv/bin/prodock-rescore --help
 .venv/bin/prodock-rescore-many --help
@@ -25,7 +39,7 @@ The wheel contains `prodock.database._plain_native`, a compiled helper for datab
 
 ## Configure docking engines explicitly
 
-The `smina`, `qvina` and `qvina-w` programs are not in either shipping archive. Install any external engine from its own maintained distribution and follow its licensing and runtime requirements. GNINA, Uni-Dock and Vina-GPU are also external. ProDock does not automatically download or replace these programs.
+The `smina`, `qvina` and `qvina-w` programs are not in either shipping archive. Install any external engine from its own maintained distribution and follow its licensing and runtime requirements. Uni-Dock and Vina-GPU also require separate installations.
 
 The default pipeline engine list remains `['smina', 'qvina']`. Provide both paths when using that list:
 
@@ -43,9 +57,9 @@ pipeline = ProDockPipeline(
 )
 ```
 
-An explicit path takes precedence. Otherwise the existing resolver searches `PATH` and then local engine directories; no engine is substituted when a requested program is missing. If a QuickVina installation names its executable `qvina2.1`, the explicit mapping above avoids renaming it to `qvina`.
+An explicit path takes precedence. GNINA uses its installed binary by default. Other engine names are resolved from `PATH` and local engine directories. If a QuickVina installation names its executable `qvina2.1`, the explicit mapping above avoids renaming it to `qvina`.
 
-To use the separately installed Vina Python backend, select `engines=['vina']`. To use GNINA, select `engines=['gnina']` and provide its executable through `engine_executables`. Record actual executable versions and hashes with the campaign.
+To use the separately installed Vina Python backend, select `engines=['vina']`. For the installed GNINA, select `engines=['gnina']`. An explicit executable path can select another build. Record actual executable versions and hashes with the campaign.
 
 ## Optional GPU execution
 
@@ -55,7 +69,7 @@ Uni-Dock search policies are experimental opt-in settings. Named policies requir
 
 ## Build from source
 
-Build the source distribution on Linux x86-64 with GIL-enabled CPython 3.11+, Python development headers and a C++ compiler supporting C++11. The build compiles the database helper; it does not require or compile a docking executable.
+Build the source distribution on Linux x86-64 with GIL-enabled CPython 3.11+, Python development headers and a C++ compiler supporting C++11. The build compiles the database helper and packages the verified GNINA release with an environment-relative library search path.
 
 ```sh
 python3.11 -m venv build-env

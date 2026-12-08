@@ -8,7 +8,7 @@ This release preserves the existing scientific defaults, public calls, database 
 
 Use the Linux x86-64 wheel with GIL-enabled CPython 3.11 or later. The release qualification uses CPython 3.11; a wheel tag alone does not establish compatibility with every later interpreter or dependency combination. Follow [the installation guide](doc/guides/installation.md) for the validated environment and explicit engine setup.
 
-Docking executables are **installed separately**. The wheel and source distribution exclude the inherited Smina, QuickVina and QuickVina-W binaries. Existing default engine names remain `smina` and `qvina`; install those programs or explicitly select another engine. ProDock does not silently substitute engines or download them.
+Installing ProDock on Linux x86-64 also installs the `gnina` command, the GNINA 1.3.3 executable and its CPU-scoring runtime libraries. Run `gnina --version` to check the installation. The default Smina and QuickVina engines still require separate installations.
 
 ```python
 from prodock.core import ProDockPipeline
@@ -16,7 +16,6 @@ from prodock.core import ProDockPipeline
 pipeline = ProDockPipeline(
     "campaign",
     engines=["gnina"],
-    engine_executables={"gnina": "/absolute/path/to/gnina"},
     cpu=4,
     seed=42,
 )
@@ -44,7 +43,6 @@ Supply one combined DataFrame and a receptor-path mapping to avoid repeated call
 from prodock.postprocess.gnina_rescore import GninaRescorer
 
 scorer = GninaRescorer(
-    "/absolute/path/to/gnina",
     cpu=4,
     batch_size=256,  # Explicitly opt in; the existing default remains 1.
     execution_log_dir="scoring-logs",

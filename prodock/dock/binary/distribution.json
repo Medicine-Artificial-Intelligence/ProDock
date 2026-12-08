@@ -1,5 +1,7 @@
 {
-  "bundled_executables": [],
+  "bundled_executables": [
+    "gnina"
+  ],
   "core_license": "MIT",
   "excluded_inherited_executables": [
     "smina",
@@ -10,7 +12,6 @@
     "smina",
     "qvina",
     "qvina-w",
-    "gnina",
     "unidock",
     "vina-gpu"
   ],
@@ -20,7 +21,15 @@
     "sha256": "88c267b1ec21ff462b89b93cd82495eb9356f215f941045b993138d55665deb5"
   },
   "historical_scope": "Retained audit evidence and recovered notices for inherited development binaries; those binary bytes are excluded from wheel and source distribution",
-  "resolution": "Explicit engine executable path, then PATH; no automatic download",
+  "resolution": "GNINA uses the installed 1.3.3 engine by default. Explicit executable paths take precedence. Other external engines retain their existing search order.",
   "schema": "prodock.external-engine-distribution.v1",
-  "version": "0.5.1"
+  "version": "0.6.0",
+  "gnina": {
+    "version": "1.3.3",
+    "release": "https://github.com/gnina/gnina/releases/tag/v1.3.3",
+    "source_commit": "6fe1ce2bb9c35c8067de9f49bb9169857dfbad70",
+    "upstream_asset": "gnina.cuda12.8.static",
+    "upstream_sha256": "3340c1f49cd3c7c84d8699182a1c6af13c7fa2a22448d1204640446106f72172",
+    "local_change": "ELF library search path set relative to the installed environment. Execution provenance records the installed executable hash."
+  }
 }

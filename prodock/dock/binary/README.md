@@ -1,6 +1,6 @@
 # External docking engines in ProDock 0.6.0
 
-The wheel and source distribution contain **no Smina, QuickVina or QuickVina-W executables**. Install the engines you use separately and supply their paths through `engine_executables`, `set_executable()`, or `PATH`. ProDock does not download engines automatically. The Vina Python backend is a separately installed package dependency.
+The wheel and source distribution contain **no Smina, QuickVina or QuickVina-W executables**. Install the engines you use separately and supply their paths through `engine_executables`, `set_executable()`, or `PATH`. The Linux wheel includes GNINA 1.3.3. Building the wheel from source fetches and verifies the upstream release. [GNINA provenance and notices](GNINA-NOTICE.md) The Vina Python backend is a separately installed package dependency.
 
 [distribution.json](distribution.json) describes this packaging policy. Engine choices, seeds, search settings and the existing resolution order are unchanged. The default pipeline still selects Smina and QuickVina; those external programs must be installed before using that default.
 

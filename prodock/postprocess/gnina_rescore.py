@@ -1,6 +1,6 @@
 """Fixed-pose GNINA CNN rescoring; original coordinates, scores and ranks survive.
 
-GNINA is an optional external executable, never downloaded automatically.
+The Linux installation supplies GNINA 1.3.3. An explicit executable path takes precedence.
 One input pose per invocation makes correspondence independent of output order.
 """
 
@@ -21,6 +21,8 @@ import uuid
 
 import pandas as pd
 from rdkit import Chem
+
+from ..dock.gnina_executable import find_gnina
 
 
 class RescoringError(RuntimeError):
@@ -102,7 +104,7 @@ class GninaRescorer:
         execution_log_dir=None,
         execution_output_limit_bytes=None,
     ):
-        found = shutil.which(str(executable))
+        found = find_gnina(executable)
         if not found:
             raise FileNotFoundError(f"GNINA executable not found: {executable}")
         if isinstance(cpu, bool) or not isinstance(cpu, int) or cpu < 1:

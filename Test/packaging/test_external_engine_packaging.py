@@ -1,10 +1,10 @@
 """Pure packaging and existing resolver controls; never run a docking engine."""
 
 import ast
+import hashlib
 import os
 from pathlib import Path
 import platform
-import shlex
 import shutil
 import subprocess
 import sysconfig
@@ -12,7 +12,7 @@ import tempfile
 import tomllib
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SOURCE = Path(__file__).resolve().parents[2]
 ENGINES = {"smina", "qvina", "qvina-w"}
@@ -28,42 +28,62 @@ class ExternalEnginePackaging(unittest.TestCase):
         self.assertIn("doc/guides", project["tool"]["hatch"]["build"]["targets"]["sdist"]["include"])
 
     def hook(self, root):
-        tree = ast.parse((SOURCE / "hatch_build.py").read_text())
-        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "CustomBuildHook")
-        scope = {
-            "BuildHookInterface": object,
-            "Path": Path,
-            "platform": platform,
-            "os": os,
-            "shlex": shlex,
-            "subprocess": subprocess,
-            "sysconfig": sysconfig,
-        }
-        exec(compile(ast.Module(body=[cls], type_ignores=[]), "frozen-build-hook", "exec"), scope)
-        hook = scope["CustomBuildHook"]()
+        # The build backend lives in pip's isolated build environment.
+        source = SOURCE / "hatch_build.py"
+        tree = ast.parse(source.read_text())
+        tree.body = [
+            node for node in tree.body
+            if not isinstance(node, ast.ImportFrom) or not (node.module or "").startswith("hatchling.")
+        ]
+        namespace = {"BuildHookInterface": object}
+        exec(compile(tree, str(source), "exec"), namespace)
+        hook = namespace["CustomBuildHook"]()
         hook.root, hook.target_name = str(root), "wheel"
         return hook
 
-    def test_native_helper_build_does_not_require_any_engine_binary(self):
+    def test_native_wheel_stages_gnina_and_database_helper(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
+            hook = self.hook(root)
+            prepare = Mock(side_effect=lambda dest: dest.write_bytes(b"fixture"))
             with (
                 patch.object(platform, "system", return_value="Linux"),
                 patch.object(platform, "machine", return_value="x86_64"),
                 patch.object(platform, "python_implementation", return_value="CPython"),
                 patch.object(sysconfig, "get_config_var", return_value=0),
+                patch.dict(hook.initialize.__globals__, prepare_gnina=prepare),
                 patch.object(subprocess, "run") as run,
             ):
                 data = {}
-                self.hook(root).initialize("standard", data)
+                hook.initialize("standard", data)
             self.assertEqual(data["tag"], "cp311-abi3-linux_x86_64")
             self.assertIs(data["pure_python"], False)
             self.assertIn("prodock/database/_plain_native.abi3.so", data["artifacts"])
-            command = run.call_args.args[0]
-            self.assertIn(str(root / "prodock/database/_plain_native.cpp"), command)
-            self.assertIn("-std=c++11", command)
+            staged = prepare.call_args.args[0]
+            self.assertEqual(data["force_include"][str(staged)], "prodock/dock/binary/gnina")
+            self.assertEqual(staged.read_bytes(), b"fixture")
+            self.assertIn(str(root / "prodock/database/_plain_native.cpp"), run.call_args.args[0])
+            self.assertIn("-std=c++11", run.call_args.args[0])
             self.assertTrue(run.call_args.kwargs["check"])
-            self.assertFalse((root / "prodock/dock/binary").exists())
+            hook.finalize("standard", data, "fixture.whl")
+            self.assertFalse(staged.exists())
+
+    def test_offline_asset_checksum_precedes_elf_relocation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            src, dest = root / "source", root / "staged"
+            src.write_bytes(b"GNINA fixture")
+            module = self.hook(root).initialize.__globals__
+            with patch.dict(os.environ, PRODOCK_GNINA_BINARY=str(src)), patch.object(subprocess, "run") as relocate:
+                with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+                    module["prepare_gnina"](dest)
+                relocate.assert_not_called()
+                with patch.dict(module, GNINA_SHA256=hashlib.sha256(src.read_bytes()).hexdigest()):
+                    module["prepare_gnina"](dest)
+                self.assertEqual(src.read_bytes(), dest.read_bytes())
+                self.assertTrue(os.access(dest, os.X_OK))
+                self.assertIn("$ORIGIN/../../../nvidia/cudnn/lib", relocate.call_args.args[0][-2])
+                self.assertEqual(str(dest), relocate.call_args.args[0][-1])
 
     def test_native_wheel_keeps_its_actual_platform_restriction(self):
         with tempfile.TemporaryDirectory() as temporary, patch.object(platform, "system", return_value="Darwin"):
@@ -114,6 +134,23 @@ class ExternalEnginePackaging(unittest.TestCase):
             with patch.dict(os.environ, {"PATH": str(root / "tools")}):
                 self.assertEqual(Path(self.resolver(root)("smina")).resolve(), binary)
             self.assertFalse((root / "package/prodock/dock/binary").exists())
+
+    def test_gnina_default_is_installed_engine_and_absolute_override_is_preserved(self):
+        from prodock.dock.gnina_executable import find_gnina
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            packaged = self.executable(root / "site/prodock/dock/binary/gnina")
+            external = self.executable(root / "tools/gnina")
+            with (
+                patch("prodock.dock.gnina_executable.distribution") as installed,
+                patch.dict(os.environ, PATH=str(external.parent)),
+            ):
+                installed.return_value.locate_file.return_value = packaged
+                self.assertEqual(Path(find_gnina()), packaged)
+                self.assertEqual(Path(find_gnina(external)), external)
+                packaged.unlink()
+                self.assertEqual(Path(find_gnina()), external)
 
     def test_missing_external_engine_is_an_error_not_another_engine(self):
         with tempfile.TemporaryDirectory() as temporary:

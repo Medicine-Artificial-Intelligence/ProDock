@@ -1,6 +1,6 @@
 # ProDock 0.6.0 release notes
 
-This release packages the qualified compatibility implementation as an external-engine core. It preserves existing calls, scientific defaults, schema version 2 and stored molecular encoding.
+The Linux installation includes GNINA 1.3.3 for docking and saved-pose scoring. It preserves existing calls, scientific defaults, schema version 2 and stored molecular encoding.
 
 Interaction profiling includes the multiprocessing transport correction and explicit pose identifiers for interaction profiling.
 
@@ -15,7 +15,7 @@ Interaction profiling includes the multiprocessing transport correction and expl
 
 ## Packaging change
 
-The wheel and source distribution no longer contain the inherited Smina, QuickVina and QuickVina-W executables. Install engines separately and provide their paths. Existing default engine names and resolution behavior are unchanged; a missing engine produces an actionable error. Historical provenance and license notices remain as evidence rather than being rewritten as resolved binary-build claims.
+GNINA 1.3.3 is available immediately after installing ProDock on Linux x86-64. The default Smina and QuickVina engines still require separately supplied executables. Explicit executable paths select other builds.
 
 The Linux x86-64 `cp311-abi3` wheel still contains the compiled database helper. Building it no longer requires the inherited engine files. The original review package and historical binaries are retained separately for rollback.
 

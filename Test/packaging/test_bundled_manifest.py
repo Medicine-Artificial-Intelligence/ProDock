@@ -10,7 +10,7 @@ def test_installed_distribution_excludes_inherited_engines_and_preserves_notices
     root = Path(prodock.__file__).resolve().parent / 'dock/binary'
     distribution = json.loads((root / 'distribution.json').read_text())
     assert distribution['schema'] == 'prodock.external-engine-distribution.v1'
-    assert distribution['bundled_executables'] == []
+    assert distribution['bundled_executables'] == ['gnina']
     excluded = {'qvina', 'qvina-w', 'smina'}
     assert set(distribution['excluded_inherited_executables']) == excluded
     for name in excluded:

@@ -1,0 +1,8 @@
+#!python
+"""Run the GNINA binary installed with the current Python environment."""
+from importlib.metadata import distribution
+import os
+import sys
+
+binary = distribution("prodock").locate_file("prodock/dock/binary/gnina")
+os.execv(binary, [str(binary), *sys.argv[1:]])

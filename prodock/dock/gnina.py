@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from .common_binary import BaseBinaryEngine
+from .gnina_executable import find_gnina
 from .gpu_common import require_version
 from .runtime import backend_gpu_owner
 
@@ -23,6 +24,13 @@ class GninaEngine(BaseBinaryEngine):
         self._version_text = None
         self.sdf_resonance_normalization = False
         self._sdf_transport_metadata = None
+
+    def _resolve_executable(self):
+        if self.exe_name == "gnina":
+            binary = find_gnina()
+            if binary:
+                return binary
+        return super()._resolve_executable()
 
     def set_sdf_resonance_normalization(self, enabled):
         if type(enabled) is not bool:

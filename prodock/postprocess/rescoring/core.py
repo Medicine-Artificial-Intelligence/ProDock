@@ -27,6 +27,7 @@ import numpy as np
 import pandas as pd
 from rdkit import Chem
 
+from ...dock.gnina_executable import find_gnina
 from ..gnina_rescore import (
     RescoringError,
     _parse_scores,
@@ -442,7 +443,7 @@ class RescoringPipeline:
             "linf9": "LinF9",
         }.get(key, key)
         candidate = self.executables.get(key, default)
-        found = shutil.which(str(candidate))
+        found = find_gnina(candidate) if key == "gnina" else shutil.which(str(candidate))
         if not found and key == "smina" and key not in self.executables:
             candidate = Path(__file__).resolve().parents[2] / "dock/binary/smina"
             found = shutil.which(str(candidate))

@@ -1,0 +1,26 @@
+# Code used to produce the reported results
+
+Extract the 104 [archived study scripts](data/study-code.zip) from the repository root.
+
+```bash
+python -m zipfile -e Data/reproduction/data/study-code.zip reproduction-runs/study-code
+```
+
+The directories below are relative to the extracted archive. `manifest.json` records SHA-256 hashes for the original and distributed files. Of the 104 files, 53 are identical and 51 replace site-specific paths or hostnames. For commands that use the packaged inputs, follow the [experiment protocols](PROTOCOLS.md).
+
+| Archive directory | Code to read first | Inputs and reported result |
+| --- | --- | --- |
+| `01-receptor-preparation` | `run_panel.py`, `worker.py`, `integrity.py` | Chain selection, stage-specific observation, fallback, timeout and output checks on 58 structures. Frozen chain files and case outcomes are in `data/preparation.zip`. |
+| `02-heldout-redocking` | `split_inputs.py`, `freeze_heldout.py`, `ligand_worker.py`, `dock_worker.py`, `metrics.py` | Development/held-out membership, CCD atom mapping, three seeds and fixed-frame heavy-atom recovery. The split, prepared molecules and returned poses are in `data/docking.zip`. |
+| `03-new-complexes` | `fresh_inventory.py`, `fresh_study.py`, `fresh_metrics.py`, `profile_fresh_study.py` | Selection and preparation of 24 additional complexes, Smina search, RMSD and contact profiling. |
+| `04-rmsd-and-cnnscore` | `freeze.py`, `audit.py`, `diagnose_mapping.py` for tool agreement. `benchmark/run_benchmark.py` for GNINA. | The 50 selected pair IDs are in `data/rmsd-pairs.json`. The paired GNINA experiment used saved candidate SDFs. `cnnscore.json` in `docking.zip` is the 1,120-pose score ledger. |
+| `05-protocol-and-restart` | `m30_20261113/run_study.py` and `r204_20261113/fault_study.py` | Separate parameter-linked databases and four synchronized process interruptions. `data/histories.json` contains stored coordinates, affinities and protocol IDs. `data/recovery.zip` contains the eight original tasks' prepared inputs. |
+| `06-egfr-screen` | `application_prepare_library.py`, `application_full_dispatch.py`, `application_postprocess_processes.py`, `application_normalize_author_v1.py`, `inspection_queries.py` | 1,000-compound EGFR campaign. The query source contains both the SQL and independent raw-file logic. The full database, pose batches and original events are in `egfr-application.zip`. |
+| `07-storage-and-load`, `07-storage-top10` | `store_benchmark_author_v1.py`, `profile_worker_author_v1.py`, `scaling_worker_v4.py`, `scaling_boundary_audit_v4.py`, `top10-original/storage.py` | Actual insertion, profiling, query and verification code. The ten-pose arm reuses saved events and retains original engine ranks. Published profiling and insertion times have different start/stop boundaries. |
+| `08-inspection` | `inspection_worker.py`, `native_representation_v3.py`, `harness_v3/adapters.py`, `harness_v3/run.py` | Repeated raw-file, memory and database inspections, native contact retention and three-workflow adapter comparisons, including the changed-cutoff and append operations. |
+| `09-historical-native-pilot` | `freeze_inputs.py`, `run_workflows.py`, `engine_launcher.py`, `reconcile.py`, `final_audit.py`, `identity_diagnostic.py` | Actual CLI construction, timing boundaries and native-output identity adjudication for 32 compounds, two receptors and three repeats. The 18 rank-1 SDF exports (local source-file paths shortened) and input SMILES are in `data/pilot.zip`. |
+| `10-egfr-counterscreen` | `biological_assay_campaign_v3.py`, `biological_assay_analysis_v3.py`, `biological_ranking_metrics_v1.py` | Assay curation, Vinardo docking, three-seed median score and prespecified Met793 rule on CHEMBL4038017. The per-compound labels and contacts are in `data/ranking.json.gz`. |
+| `11-esr1` | `deployment/engine_guard.py`, `native_runner.py`, `preparation_check.py`, `profile_report.py`, `selection.py`. For the final stock DockM8 column see `native_sdf_runner.py` and `run_sdf_validation.py`. | The public LIT-PCBA split, common GNINA protocol, per-platform ligand preparation, identity gates and shortlist analysis. `esr1-inputs.zip` supplies the validation inputs. The large comparator archive includes retained outputs and labels. |
+| `12-compound-ranking` | `data.py`, `models.py`, `experiment.py`, `paper_dockm8.py`, `report_v2.py` | Feature construction, training-only selection, nested folds, fixed validation predictions, paired bootstrap and final stock-DockM8 reporting. `data/ranking.json.gz` holds model inputs and splits. `data/predictions.json.gz` holds the original per-compound predictions for the reported methods, including the supplementary comparisons. |
+
+The source release includes its database round-trip and injected-failure code in [Test/database/integrity_cases.py](../../Test/database/integrity_cases.py) with the executable entry point [Data/validation/integrity_experiments.py](../validation/integrity_experiments.py). The 25-compound illustrative example uses the separate [Data/benchmark](../benchmark) directory. For the published table values and retained timing records, extract [si_tables.zip](data/si_tables.zip) and open its index.
