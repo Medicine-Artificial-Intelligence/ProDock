@@ -47,29 +47,58 @@ class MemoryQualificationTests(unittest.TestCase):
     def test_successful_process_records_samples_without_claiming_hardware_cap(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            calls = iter([100])
+            sampled = root / "two-live-samples"
+            wait_for_samples = (
+                "from pathlib import Path\nimport sys, time\n"
+                "while not Path(sys.argv[1]).exists(): time.sleep(0.01)"
+            )
 
-            def memory(_):
-                return next(calls, 500)
+            def memory_samples():
+                yield 100  # Baseline before the process starts.
+                yield 500
+                sampled.touch()  # Release the child only on the second live sample.
+                while True:
+                    yield 500
 
             with (
                 patch("prodock.dock.memory_qualification.require_qualification_allocation"),
                 patch("prodock.dock.memory_qualification.require_idle"),
-                patch("prodock.dock.memory_qualification.used_memory", side_effect=memory),
+                patch("prodock.dock.memory_qualification.used_memory", side_effect=memory_samples()),
                 patch.dict(os.environ, {"SLURM_JOB_ID": "synthetic"}),
             ):
                 code, evidence = run_guarded(
-                    [sys.executable, "-c", "import time; time.sleep(.15)"],
+                    [sys.executable, "-c", wait_for_samples, str(sampled)],
                     log=root / "log",
-                    timeout=2,
+                    timeout=15,
                     env=dict(os.environ),
                     memory={"device_uuid": "GPU-fake", "total_mib": 10000},
                     evidence_path=root / "evidence.json",
                 )
             self.assertEqual(code, 0)
             self.assertTrue(evidence["success"])
-            self.assertGreater(evidence["sample_count"], 0)
+            self.assertGreaterEqual(evidence["sample_count"], 2)
+            self.assertEqual(evidence["peak_incremental_mib"], 400)
             self.assertIn("transient", evidence["limitation"])
+
+    def test_single_live_sample_cannot_qualify_even_with_a_successful_exit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with (
+                patch("prodock.dock.memory_qualification.require_qualification_allocation"),
+                patch("prodock.dock.memory_qualification.require_idle"),
+                patch("prodock.dock.memory_qualification.used_memory", side_effect=[100, 500]),
+                patch("prodock.dock.memory_qualification.subprocess.Popen") as launch,
+                patch.dict(os.environ, SLURM_JOB_ID="synthetic"),
+            ):
+                launch.return_value.poll.side_effect = [None, 0]
+                launch.return_value.returncode = 0
+                code, evidence = run_guarded(
+                    ["short-run"], log=root / "log", timeout=2, env=dict(os.environ),
+                    memory={"device_uuid": "GPU-fake", "total_mib": 10000}, evidence_path=root / "evidence.json",
+                )
+            self.assertEqual(code, 0)
+            self.assertEqual(evidence["sample_count"], 1)
+            self.assertFalse(evidence["success"])
 
     def test_threshold_crossing_kills_child_and_cannot_issue_receipt(self):
         with tempfile.TemporaryDirectory() as folder:

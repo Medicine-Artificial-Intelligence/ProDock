@@ -10,6 +10,8 @@ import tempfile
 import threading
 import time
 
+from ..dock.executable_env import native_engine_env
+
 
 @contextmanager
 def cancellation_scope():
@@ -70,7 +72,9 @@ def capture_scorer(command, *, timeout, device=None, log_directory=None, calls=N
     failure = None
     try:
         with cancellation_scope(), gpu_owner(device):
-            code = run_captured(command, log=stdout_path, stderr_log=stderr_path, timeout=timeout)
+            code = run_captured(
+                command, log=stdout_path, stderr_log=stderr_path, timeout=timeout, env=native_engine_env(command[0])
+            )
         record.update(returncode=code, status="completed" if code == 0 else "command_failed")
         if (
             output_limit_bytes is not None

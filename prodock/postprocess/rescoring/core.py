@@ -27,6 +27,7 @@ import numpy as np
 import pandas as pd
 from rdkit import Chem
 
+from ...dock.executable_env import native_engine_env
 from ...dock.gnina_executable import find_gnina
 from ..gnina_rescore import (
     RescoringError,
@@ -457,6 +458,7 @@ class RescoringPipeline:
             proc = subprocess.run(
                 command,
                 cwd=work,
+                env=native_engine_env(command[0]),
                 capture_output=True,
                 text=True,
                 timeout=self.timeout,

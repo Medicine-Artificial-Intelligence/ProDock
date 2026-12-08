@@ -4,12 +4,15 @@ import shutil
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from types import SimpleNamespace
 
 from prodock.dock.common_binary import (
     BaseBinaryEngine,
     _as_path,
     _ensure_parent,
 )
+
+from prodock.dock.executable_env import native_engine_env
 
 
 class _MiniEngine(BaseBinaryEngine):
@@ -31,6 +34,30 @@ class _NoAutoboxEngine(BaseBinaryEngine):
 
 
 class TestHelpers(unittest.TestCase):
+    def test_external_engine_uses_its_own_openbabel_plugins(self):
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder) / "openbabel"
+            plugins = str(package / "lib/openbabel/3.1.0")
+            data = str(package / "share/openbabel/3.1.0")
+            binary = Path(folder) / "engines/bin/smina"
+            spec = SimpleNamespace(origin=package / "__init__.py")
+            with (
+                patch("prodock.dock.executable_env.find_spec", return_value=spec),
+                patch.dict(os.environ, BABEL_LIBDIR=plugins, BABEL_DATADIR=data, CUDA_VISIBLE_DEVICES="3"),
+            ):
+                env = native_engine_env(binary)
+                self.assertNotIn("BABEL_LIBDIR", env)
+                self.assertNotIn("BABEL_DATADIR", env)
+                self.assertEqual(env["CUDA_VISIBLE_DEVICES"], "3")
+                self.assertEqual(os.environ["BABEL_LIBDIR"], plugins)
+                self.assertEqual(os.environ["BABEL_DATADIR"], data)
+                self.assertIsNone(native_engine_env(package / "bin/obabel"))
+
+                with patch.dict(os.environ, BABEL_LIBDIR="/opt/custom/plugins"):
+                    env = native_engine_env(binary)
+                    self.assertEqual(env["BABEL_LIBDIR"], "/opt/custom/plugins")
+                    self.assertNotIn("BABEL_DATADIR", env)
+
     def test_as_path_from_str(self):
         p = _as_path("abc.txt")
         self.assertIsInstance(p, Path)

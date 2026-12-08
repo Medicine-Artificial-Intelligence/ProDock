@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, cast
 
 from .base import DockBackend, PathLike, Vec3
+from .executable_env import native_engine_env
 
 
 def _as_path(value: PathLike) -> Path:
@@ -738,7 +739,7 @@ class BaseBinaryEngine(DockBackend):
         _ensure_parent(self._log)
 
         self._last_called = " ".join(shlex.quote(x) for x in cmd)
-        process = subprocess.Popen(cmd, start_new_session=(os.name == "posix"))
+        process = subprocess.Popen(cmd, start_new_session=(os.name == "posix"), env=native_engine_env(cmd[0]))
         try:
             returncode = process.wait(timeout=self._timeout)
         except BaseException:
